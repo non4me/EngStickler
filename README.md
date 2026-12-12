@@ -1,19 +1,25 @@
 # EngStickler
 
 A Claude Code plugin for people who talk to their agent in their own language and keep their technical
-documentation in English. EngStickler checks everything the agent writes in English. The text must be correct
-technical English, and it must say exactly what the user meant.
+documentation in English. EngStickler checks the English that the agent writes to files and to commit messages.
+The text must be correct technical English, and it must say exactly what the user meant.
 
 "Eng" stands for both English and engineering: the plugin covers technical writing only. EngStickler checks
-specifications, design documents, guides, READMEs, agent instructions, code comments, commit messages, and
-the text of pull requests and issues.
+specifications, design documents, guides, READMEs, agent instructions, code comments and commit messages.
 
 ## How it works
 
-- **Readers.** Two reader agents read the English the way a careful native reader would. Each translates it
+EngStickler checks English only when the agent writes it: to a file in scope, inside a repository or outside one,
+and to a commit message. The readers never read a draft, and a text that they have read is never sent to them
+again. Nothing is read when the agent only reads. The aim is that incorrect English is never saved, so that
+nothing needs checking later.
+
+- **Readers.** Reader agents read the English the way a careful native reader would. Each translates it
   into the user's language for meaning, not word for word, without seeing what the writing agent
-  intended. Each reports every phrase that can be read two ways, and every phrase a native writer of technical English would not use. The fast
-  reader runs on Sonnet; the thorough reader runs on Fable.
+  intended. Each reports every phrase that can be read two ways, and every phrase a native writer of technical
+  English would not use. The reader runs on Sonnet at medium effort. Two readers run in parallel on each chunk,
+  and the configuration key `limits.readers` sets their number. On EngStickler's benchmark of 75 known errors, two readers in parallel catch
+  92% of the errors, and one reader catches 84%.
 - **The meaning check.** The writing agent compares each translation with the meaning it intended, and
   rewrites the English where the two differ. The user is never asked to judge a translation.
 - **When the checks run.**
@@ -21,25 +27,30 @@ the text of pull requests and issues.
   | Check | Checked by | When |
   |---|---|---|
   | Instant | a script: known calques and over-long sentences | after every edit |
-  | Fast | the fast reader, in the background | at the end of each response in which the agent wrote English; a commit is held back until the fast reader has reported |
-  | Thorough | the fast reader and the thorough reader, in parallel | before a push, and after a change to the writing agent's instruction files, such as `CLAUDE.md` |
+  | Batch | the readers, in parallel, in the background | in a response in which the agent wrote English to a file. They start before the last message, or at the end of the response. |
+  | Commit message | the readers, in parallel | before a commit. A commit is also held back until every batch of the session is marked as read. English written earlier in the same response first forms a batch of its own. |
 
+  A push is never held back.
 - **Learning from errors.** Every error the writing agent confirms goes into an error log. At the start of each session, the
   writing agent is warned about the errors it has made most often.
 
 EngStickler's hooks in Claude Code never call a model themselves. A hook finds the English text that changed
 and writes it to chunk files, small files that contain the changed passages for the readers. The chunks of one
-response form a batch.
+response form a batch. A chunk also contains the rows of the user's term tables for the terms that occur in it.
+So the readers never read a term file.
 
-At the end of a response, the hook tells the writing agent which readers to start. The agent starts them in the
-background and ends the response without waiting, so the user does not wait for the readers. When they report,
-the agent fixes what they found and marks the batch as read. A commit or a push is held back until every batch
-of the session is marked as read.
+The first time the agent writes English in a response, the hook after the edit or after the command says so,
+once. Before its last message in that response, the agent runs the command `open`, which opens the batch and
+names its chunk files. The agent starts the readers in the background and then writes the message. So the user
+does not wait for the readers, and the message stays the last thing on the screen. A report that a reader sends
+while the user has not yet answered is acted on after the user answers.
 
-The agent's last message of a response often asks the user a question, and should remain the last thing on the screen. So the
-agent opens the batch itself, with the command `open`, before it writes that message, and starts the readers at that point.
-At the end of the response the hook finds nothing left to read, and nothing appears after the message. A report
-that a reader sends while the user has not yet answered is acted on after the user answers.
+If the agent has not opened the batch, the hook at the end of the response opens it. The hook then delays the
+end of the response once and names the chunk files. When the readers report, the agent fixes what they found and marks
+the batch as read.
+
+The agent starts the readers only on the chunk files that EngStickler names, never on its own initiative. So it never starts
+them on a draft, on a text it only reads, or on a text it is about to show the user.
 
 A sentence the agent fixed in response to the readers' findings is read once more. A further fix of that sentence is
 recorded as read without another reading, so that fixes do not send the text to the readers again and again.
@@ -94,6 +105,14 @@ path that starts with `~/`, which stands for the user's home folder. For example
 temporary folder. The patterns in `project.exclude` and `user.exclude` cannot exclude such files. Those
 patterns are relative to a project or to `~/.claude`, and these files lie outside both.
 
+The key `terms` lists the user's term files, written as absolute paths or as paths that start with `~/`. A term
+file contains markdown tables. The first cell of a row names a term, or several terms separated by `/`, `;` or
+`,`. The other cells give the term's rendering in the user's language. Each chunk contains the rows whose terms
+occur in its passages as whole words. The last word of a term also matches its common endings: "jobs" matches
+"job", and "queries" matches "query". A chunk also contains the text at the top of each file that gives it a
+row. That text runs up to the file's first table or its first heading of level 2 or lower. It can state the
+rule for using the file's rows, for example that only some of them are approved.
+
 ## Languages
 
 Everything specific to one of the languages users speak is kept in that language's folder,
@@ -132,11 +151,11 @@ or a benchmark, English written by speakers of that language is still checked by
 
 `node scripts/es.mjs <command>`:
 
-- `open <session>` opens a batch of the English text written so far in the current response, and names the readers to start;
+- `open <session>` opens a batch of the English text that the agent has written in the current response and
+  that is not yet in a batch. It names the batch's chunk files and how many readers to start on each;
 - `checked <session> [batch]...` records that the readers have read the given batches, or every open batch of
   the session when no batch is given;
 - `checked-commit <session>` records that a commit message has been read;
-- `checked-push <session>` records that the commits of a push have had the thorough check;
 - `log` appends confirmed errors, read from standard input, to the error log;
 - `warnings` prints the warnings given to the writing agent at the start of a session;
 - `pending` lists what the readers have not read yet;

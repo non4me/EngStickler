@@ -173,6 +173,13 @@ test("session start: the procedure tells the agent to open the batch before its 
   assert.match(text, /after the user answers/);
 });
 
+test("session start: the procedure starts the readers only on the chunks EngStickler names, and names no push, thorough check or wait before an approval", () => {
+  const ctx = setup();
+  const text = hook(ctx, "session-start", { source: "startup" }).out.hookSpecificOutput.additionalContext;
+  assert.match(text, /Start the readers only on the chunk files that EngStickler names, never on your own/);
+  assert.doesNotMatch(text, /push|thorough|approval/i);
+});
+
 // Edits a file with the edit tools, as the agent does: the hook before the edit, the edit, and the hook after it.
 // Returns what the hook after the edit prints.
 function edit(ctx, file, text) {

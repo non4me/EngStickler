@@ -29,7 +29,7 @@ const print = (o) => process.stdout.write(JSON.stringify(o));
 
 function procedure(id) {
   const lines = [
-    `EngStickler checks every English text you write for this user, who talks to you in ${lang.name}.`,
+    `EngStickler checks the English you write to files and to commit messages for this user, who talks to you in ${lang.name}.`,
     `Write English that says what the user means; never translate word for word from ${lang.name}.`,
     "",
     "Keep your last message where the user can read it:",
@@ -39,8 +39,8 @@ function procedure(id) {
     "- When a reader's report arrives while the user has not yet answered your last message, run nothing and write nothing. " +
       "Act on the report after the user answers, before your next message to the user.",
     "",
-    'When a hook holds back your response or a commit with a message that begins "EngStickler:":',
-    "1. Start the readers `engstickler:reader` on each chunk file the hook's message names, in the background. " +
+    'When a message that begins "EngStickler:" holds back your response or a commit, or names chunk files:',
+    "1. Start the readers `engstickler:reader` on each chunk file the message names, in the background. " +
       "The message says how many readers to run in parallel on each chunk and what to give them. " +
       "End your response without waiting for them, and act on their reports when they arrive.",
     `2. Compare each reader's ${lang.name} translation with what you meant. Where they agree, keep the English. ` +
@@ -50,8 +50,10 @@ function procedure(id) {
       "You may reject a finding you judge to be a false alarm, but give your reason.",
     `4. Log every error you confirmed: pipe a JSON array of objects with the keys "phrase", "correction", ` +
       `"kind" (calque, collocation, ambiguity or grammar), "file" and "check" (batch or commit) to: node "${es}" log`,
-    "5. Mark the batch as read with the command the hook's message gives.",
-    "A commit waits until every batch is marked as read. Before you show the user a text for their approval, wait for its readers too.",
+    "5. Mark the batch as read with the command the message gives.",
+    "A commit waits until every batch is marked as read.",
+    "Start the readers only on the chunk files that EngStickler names, never on your own initiative: " +
+      "not on a draft, not on a text before you show it to the user, and not on a text that you only read.",
     "In your answer to the user, say in one short line what was fixed. Do not show the findings.",
   ];
   const w = warnings(cfg.limits.warnings, env);
