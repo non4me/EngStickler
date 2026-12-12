@@ -239,6 +239,7 @@ test("languages: nothing outside languages/ names a language or a language's fil
 import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
 import { writeChunks, readerLines, closeBatches } from "../lib/pending.mjs";
+import { termsSection } from "../lib/terms.mjs";
 import { isCommit, commitMessage } from "../lib/git.mjs";
 
 test("store: known passages, roots, unread files, sessions and checked marks round-trip; slashes do not matter", () => {
@@ -290,9 +291,93 @@ test("writeChunks: every file's passages go to chunks of one kind, each within i
   assert.match(fs.readFileSync(chunks[1].file, "utf8"), /### \/p\/CLAUDE\.md · line 1/);
 });
 
+test("termsSection: only the rows whose terms occur in the text as whole words, each under its table's header row", () => {
+  const file = path.join(tmp(), "terms.md");
+  fs.writeFileSync(
+    file,
+    [
+      "# Terms",
+      "",
+      "| Term | Rendering |",
+      "|---|---|",
+      "| **batch** | the rendering of batch |",
+      "| log | the rendering of log |",
+      "| `source item` / SourceItem; chunk, reader | the rendering of source item |",
+      "| discovery (formerly sweep) | the rendering of discovery |",
+      "",
+      "| Abbreviation | Full form |",
+      "|---|---|",
+      "| UI | user interface |",
+    ].join("\n"),
+  );
+  const section = (text) => termsSection(text, [file]);
+  // "Batch" matches regardless of case. "log" does not match: it is only part of "catalog" and "logins".
+  // "SourceItem" matches as one of a row's terms. The text above the file's first table comes above its rows.
+  assert.equal(
+    section("A Batch holds one SourceItem. The catalog lists the logins."),
+    ["## Terms", "", "# Terms", "", "| Term | Rendering |", "|---|---|", "| **batch** | the rendering of batch |", "| `source item` / SourceItem; chunk, reader | the rendering of source item |", "", ""].join("\n"),
+  );
+  assert.match(section("Each source\nitem is read."), /rendering of source item/);
+  assert.match(section("The reader reads it."), /rendering of source item/);
+  // A parenthetical remark is not a term. A second table keeps its own header row.
+  assert.match(section("Discovery runs at night."), /rendering of discovery/);
+  assert.equal(section("A sweep runs at night."), "");
+  assert.match(section("The UI shows the log."), /\| Abbreviation \| Full form \|\n\|---\|---\|\n\| UI \| user interface \|/);
+  assert.equal(section("The guide says nothing of them."), "");
+  assert.equal(termsSection("A batch.", [path.join(tmp(), "missing.md")]), "");
+});
+
+test("termsSection: a term's last word matches its endings, a separator cell may hold one dash, and the text above the first heading of level 2 comes above the rows", () => {
+  const file = path.join(tmp(), "terms.md");
+  fs.writeFileSync(
+    file,
+    [
+      "# Terms of the house",
+      "",
+      "Only a row whose Note says it is the owner's is approved.",
+      "",
+      "## The pipeline",
+      "",
+      "| Term | Rendering | Note |",
+      "|-|:-:|-|",
+      "| job | the rendering of job | the owner's |",
+      "| chunk | the rendering of chunk | a suggestion |",
+      "| walk | the rendering of walk | a suggestion |",
+      "| query | the rendering of query | a suggestion |",
+      "| log | the rendering of log | a suggestion |",
+    ].join("\n"),
+  );
+  const section = (text) => termsSection(text, [file]);
+  const cases = [
+    ["Two jobs ran.", "job"],
+    ["The job’s chunks are read.", "chunk"],
+    ["The agent walked the tree while walking.", "walk"],
+    ["Both queries failed, and one query's plan was queried.", "query"],
+    ["The logs grow.", "log"],
+  ];
+  for (const [text, term] of cases) assert.match(section(text), new RegExp(`rendering of ${term}`), text);
+  // An ending never makes a term match part of a longer word.
+  assert.equal(section("The catalog lists the logins."), "");
+  // The heading of level 2 is not part of the text above the rows.
+  assert.equal(
+    section("Two jobs ran."),
+    ["## Terms", "", "# Terms of the house", "", "Only a row whose Note says it is the owner's is approved.", "", "| Term | Rendering | Note |", "|-|:-:|-|", "| job | the rendering of job | the owner's |", "", ""].join("\n"),
+  );
+});
+
+test("writeChunks: a chunk starts with the rows of the terms its passages use", () => {
+  const dir = tmp();
+  const file = path.join(dir, "terms.md");
+  fs.writeFileSync(file, "| Term | Rendering |\n|---|---|\n| batch | the rendering of batch |\n| reader | the rendering of reader |\n");
+  const [chunk] = writeChunks([{ path: "/p/a.md", passages: [{ where: "line 1", text: "A batch is read in the background." }] }], path.join(dir, "c"), 100, { terms: [file] });
+  const text = fs.readFileSync(chunk.file, "utf8");
+  assert.ok(text.startsWith("## Terms\n\n| Term | Rendering |\n|---|---|\n| batch | the rendering of batch |\n\n### /p/a.md · line 1\n"), text);
+  assert.doesNotMatch(text, /rendering of reader/);
+});
+
 test("readerLines: the number of readers to run in parallel on each chunk", () => {
   const chunks = [{ file: "/s/chunk-1.md", words: 12 }];
-  const opts = { root: "/p", language: "Russian", terms: [] };
+  const opts = { root: "/p", language: "Russian" };
   assert.match(readerLines({ chunks }, { ...opts, readers: 2 })[0], /^Run 2 engstickler:reader agents in parallel on each of:\n- \/s\/chunk-1\.md \(12 words\)$/);
   assert.match(readerLines({ chunks }, { ...opts, readers: 1 })[0], /^Run engstickler:reader on each of:/);
   assert.match(readerLines({ chunks }, { ...opts, readers: 0 })[0], /^Run engstickler:reader on each of:/);

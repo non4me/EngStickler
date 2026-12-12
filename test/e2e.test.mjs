@@ -461,6 +461,26 @@ test("pre-bash: a push is never held back, even when its commits carry English t
   assert.equal(fs.existsSync(path.join(ctx.env.ENGSTICKLER_HOME, "sessions", "s1", "push-chunks")), false);
 });
 
+test("terms: a chunk and a commit chunk carry only the rows of the terms they use, and no reader is given a term file", () => {
+  const ctx = setup();
+  const terms = path.join(ctx.base, "home", ".claude", "terms.md");
+  fs.writeFileSync(terms, "| Term | Rendering |\n|---|---|\n| batch | the rendering of batch |\n| reader | the rendering of reader |\n");
+  fs.writeFileSync(path.join(ctx.env.ENGSTICKLER_HOME, "config.json"), JSON.stringify({ language: "ru", terms: ["~/.claude/terms.md"] }));
+  hook(ctx, "session-start", { source: "startup" });
+  script(ctx, path.join(ctx.proj, "docs", "guide.md"), "Each batch is read in the background.\n");
+  const out = es(ctx, ["open", "s1"]);
+  assert.doesNotMatch(out, /terms\.md|term file/);
+  const text = fs.readFileSync(out.match(/- (\S+chunk-1\.md)/)[1], "utf8");
+  assert.ok(text.startsWith("## Terms\n\n| Term | Rendering |\n|---|---|\n| batch | the rendering of batch |\n\n### "), text);
+  assert.doesNotMatch(text, /rendering of reader/);
+  es(ctx, ["checked", "s1"]);
+  const denied = hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: 'git commit -am "Guide: every batch is read once"' } }).out;
+  const reason = denied.hookSpecificOutput.permissionDecisionReason;
+  assert.doesNotMatch(reason, /terms\.md|term file/);
+  const commitChunk = fs.readFileSync(reason.match(/- (\S+commit-chunk\.md)/)[1], "utf8");
+  assert.ok(commitChunk.startsWith("## Terms\n\n| Term | Rendering |\n|---|---|\n| batch | the rendering of batch |\n\n### commit message · message\n"), commitChunk);
+});
+
 test("es log and warnings: a logged error is in the next session's procedure", () => {
   const ctx = setup();
   es(ctx, ["log"], JSON.stringify([{ phrase: "stands in", correction: "is in", kind: "calque", file: "docs/guide.md", check: "fast" }]));

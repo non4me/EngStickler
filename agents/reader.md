@@ -18,18 +18,25 @@ change a file.
   file the passage is in and its place there (a line or a JSON pointer). For a commit message, the heading
   names the commit instead of a file.
 - The language to translate into.
-- Term files, if the user has any: how the user's terms are rendered in their language.
+
+A chunk may begin with a section titled `## Terms`. It contains the rows of the user's term tables for the terms that
+occur in the chunk, each with its rendering in the user's language. Above a file's rows, the section may contain
+the text at the top of that file, which can state a rule for using the rows. The section is not a passage: do
+not report on it.
 
 ## What you read first
 
-Read what any real reader of the text would have read:
+Read what any real reader of the text would have read, and nothing more:
 
 - the project's `CLAUDE.md` and `README.md`, to learn what the project is;
-- the term files you are given. Render a term in the user's language only as those files say; if they have
-  no entry for the term, keep the English term;
-- the whole file each passage is in, or at least the whole section or specification node around it, if
-  the heading names a file;
-- the nodes or files the passage itself refers to.
+- the section or the specification node around each passage, if the heading names a file. Find it with Grep,
+  and read only that part, with the offset and limit of Read. Apart from `CLAUDE.md` and `README.md`, never
+  read a whole file;
+- the part of a node or a file that the passage itself refers to, and only that part.
+
+Render a term in the user's language only as the chunk's `## Terms` section says, and follow any rule that the
+section states for using its rows. Keep the English term where that rule does not approve the term's row, and
+where the section does not list the term. Never read a term file.
 
 Never read the author's own version of a passage in the user's language. That includes fields whose names
 mark them as translations, such as a name that is a language code or that starts with one (`cs`,

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, expandHome } from "../lib/config.mjs";
+import { loadConfig } from "../lib/config.mjs";
 import { languageInfo } from "../lib/languages.mjs";
 import { markChecked, messageKey, sessionDir } from "../lib/store.mjs";
 import { closeBatches, collectPending, prepareBatch, readerLines, projectRoot } from "../lib/pending.mjs";
@@ -36,11 +36,10 @@ switch (cmd) {
       console.log("EngStickler: Nothing to read. Write your message.");
       break;
     }
-    const terms = cfg.terms.map((t) => expandHome(t, env)).filter((t) => fs.existsSync(t));
     const lines = [
       `EngStickler: the English text written so far in this response is batch ${batch.n}.`,
       "Start the readers in the background (run_in_background) now, without waiting for them, and then write your message.",
-      ...readerLines(batch, { root: projectRoot(process.cwd()), language: languageInfo(cfg.language).name, terms, readers: cfg.limits.readers }),
+      ...readerLines(batch, { root: projectRoot(process.cwd()), language: languageInfo(cfg.language).name, readers: cfg.limits.readers }),
       `When the readers report, follow the EngStickler procedure given at the start of the session, and mark the batch as read with: node "${fileURLToPath(import.meta.url)}" checked ${args[0]} ${batch.n}`,
     ];
     console.log(lines.join("\n"));

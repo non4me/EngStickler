@@ -4,7 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, classify, expandHome, stateDir } from "../lib/config.mjs";
+import { loadConfig, classify, stateDir } from "../lib/config.mjs";
+import { termFiles, termsSection } from "../lib/terms.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
 import { getSession, saveSession, newSession, updateSession, isChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf } from "../lib/store.mjs";
 import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, projectRoot, openKeys } from "../lib/pending.mjs";
@@ -18,7 +19,6 @@ const cfg = loadConfig(env);
 const lang = languageInfo(cfg.language);
 useLanguage(lang?.code);
 const es = fileURLToPath(new URL("./es.mjs", import.meta.url));
-const terms = cfg.terms.map((t) => expandHome(t, env)).filter((t) => fs.existsSync(t));
 
 const readStdin = async () => {
   let s = "";
@@ -162,7 +162,7 @@ async function main() {
     const reason = [
       `EngStickler: the English written in this response has not been read yet (batch ${batch.n}).`,
       "Start the readers in the background (run_in_background), and do not wait for them.",
-      ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms, readers: cfg.limits.readers }),
+      ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, readers: cfg.limits.readers }),
       "Then end your response.",
       `When the readers report, follow the EngStickler procedure given at the start of the session, and mark the batch as read with: node "${es}" checked ${id} ${batch.n}`,
     ];
@@ -189,7 +189,7 @@ async function main() {
       return deny(
         [
           `EngStickler: the English written in this response has not been read yet (batch ${batch.n}).`,
-          ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms, readers: cfg.limits.readers }),
+          ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, readers: cfg.limits.readers }),
           "Fix what the readers report, as the EngStickler procedure says. Then mark the batch as read with:",
           `node "${es}" checked ${id} ${batch.n}`,
           "After that, run the commit again.",
@@ -208,12 +208,12 @@ async function main() {
       if (msg && isEnglishProse(msg) && !isChecked("commit", messageKey(msg), env)) {
         fs.mkdirSync(dir, { recursive: true });
         const chunk = path.join(dir, "commit-chunk.md");
-        fs.writeFileSync(chunk, `### commit message · message\n\n${msg}\n`);
+        fs.writeFileSync(chunk, termsSection(msg, termFiles(cfg, env)) + `### commit message · message\n\n${msg}\n`);
         fs.writeFileSync(path.join(dir, "commit-message.txt"), msg);
         return deny(
           [
             "EngStickler: the commit message has not been read yet.",
-            ...readerLines({ chunks: [{ file: chunk, words: msg.split(/\s+/).filter(Boolean).length }] }, { root: projectRoot(cwd), language: lang.name, terms, readers: cfg.limits.readers }),
+            ...readerLines({ chunks: [{ file: chunk, words: msg.split(/\s+/).filter(Boolean).length }] }, { root: projectRoot(cwd), language: lang.name, readers: cfg.limits.readers }),
             "Fix the message as the EngStickler procedure says.",
             `Then mark the final message as read: pipe it to node "${es}" checked-commit ${id}`,
             "(with nothing piped in, the message as it stands in the chunk is marked).",
