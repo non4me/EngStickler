@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, classify, stateDir } from "../lib/config.mjs";
 import { termFiles, termsSection } from "../lib/terms.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
-import { getSession, saveSession, newSession, updateSession, isChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf } from "../lib/store.mjs";
+import { getSession, saveSession, newSession, updateSession, isChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf, claimWrites } from "../lib/store.mjs";
 import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, projectRoot, openKeys } from "../lib/pending.mjs";
 import { loadCalques, instantFindings, formatInstant } from "../lib/instant.mjs";
 import { isCommit, commitMessage } from "../lib/git.mjs";
@@ -103,6 +103,21 @@ function oweNote(id, paths, kindOf) {
     : "";
 }
 
+const mtimeOf = (p) => {
+  try {
+    return fs.statSync(p).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Returns the files in `changed` that were written by the command this session ran. This session claims their latest
+ * writes. A file whose latest write another session has already claimed belongs to that session. An example is a file
+ * that the other session edited with the edit tools while the command ran.
+ */
+const ownWrites = (id, changed) => claimWrites(changed.map((p) => ({ path: p, mtimeMs: mtimeOf(p) })), id, env).map((f) => f.path);
+
 const IMPORTS_TEXT = /(^|[\s;&|(])git(\.exe)?(\s+-C\s+\S+)?\s+(checkout|switch|pull|merge|rebase|reset|restore|stash|cherry-pick|am|revert|clone)\b/;
 
 async function main() {
@@ -148,6 +163,10 @@ async function main() {
     const abs = path.resolve(cwd, p);
     const c = classify(abs, cfg, { cwd, env });
     if (!c) return;
+    // This session claims the write that the edit made, so that a command that another session runs at the same time
+    // cannot claim it.
+    const mtimeMs = mtimeOf(abs);
+    if (mtimeMs !== null) claimWrites([{ path: abs, mtimeMs }], id, env);
     const prose = editProse(abs, c, ti).map((x) => x.text).join("\n\n");
     const found = instantFindings(prose, { calques: loadCalques(lang.code), sentenceWords: cfg.limits.sentenceWords, article: c.article });
     const texts = [found.length ? formatInstant(found, c.rel) : "", oweNote(id, [abs], () => c.kind)].filter(Boolean);
@@ -238,15 +257,16 @@ async function main() {
       const unread = unreadFiles(env);
       absorb(changed.filter((p) => !unread[keyOf(p)]), cfg, { cwd, env });
     }
+    const mine = IMPORTS_TEXT.test(cmd) ? [] : ownWrites(id, changed);
     updateSession(
       id,
       (x) => {
-        if (!IMPORTS_TEXT.test(cmd)) for (const p of changed) if (!x.changed.some((y) => keyOf(y) === keyOf(p))) x.changed.push(p);
+        for (const p of mine) if (!x.changed.some((y) => keyOf(y) === keyOf(p))) x.changed.push(p);
         return Object.assign(x, { bashSince: null, lastScan: scanStart });
       },
       env,
     );
-    const note = IMPORTS_TEXT.test(cmd) ? "" : oweNote(id, changed, (p) => classify(p, cfg, { cwd, env })?.kind);
+    const note = oweNote(id, mine, (p) => classify(p, cfg, { cwd, env })?.kind);
     if (note) print({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note } });
   }
 }

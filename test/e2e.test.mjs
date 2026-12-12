@@ -488,6 +488,33 @@ test("terms: a chunk and a commit chunk carry only the rows of the terms they us
   assert.ok(commitChunk.startsWith("## Terms\n\n| Term | Rendering |\n|---|---|\n| batch | the rendering of batch |\n\n### commit message · message\n"), commitChunk);
 });
 
+test("writes: a command never claims the write of a file that another session edited while the command ran; a write by its own command is its own", () => {
+  const ctx = setup();
+  const rules = path.join(ctx.base, "home", ".claude", "skills", "vt", "rules.md");
+  fs.mkdirSync(path.dirname(rules), { recursive: true });
+  fs.writeFileSync(rules, "# Rules\n\nThe first rule says one plain thing.\n");
+  const as = (sid, event, input) => hook(ctx, event, { session_id: sid, ...input });
+  as("A", "session-start", { source: "startup" });
+  as("B", "session-start", { source: "startup" });
+  // Session B starts a command, and session A edits one of the user's files with the edit tools while it runs.
+  as("B", "pre-bash", { tool_name: "Bash", tool_input: { command: "npm run build" } });
+  as("A", "pre-edit", { tool_name: "Edit", tool_input: { file_path: rules } });
+  fs.appendFileSync(rules, "\nSession A added this rule with the edit tool.\n");
+  as("A", "post-edit", { tool_name: "Edit", tool_input: { file_path: rules, new_string: "Session A added this rule with the edit tool." } });
+  assert.equal(as("B", "post-bash", { tool_name: "Bash", tool_input: { command: "npm run build" } }).out, null);
+  assert.match(es(ctx, ["open", "B"]), /Nothing to read/);
+  const a = es(ctx, ["open", "A"]);
+  assert.match(fs.readFileSync(a.match(/- (\S+chunk-1\.md)/)[1], "utf8"), /Session A added this rule/);
+  es(ctx, ["checked", "A"]);
+  // A later command that session B runs rewrites the same file: that write is B's.
+  as("B", "pre-bash", { tool_name: "Bash", tool_input: { command: "node fix.mjs" } });
+  rewrite(rules, fs.readFileSync(rules, "utf8") + "\nThe script of session B added this rule.\n");
+  assert.match(as("B", "post-bash", { tool_name: "Bash", tool_input: { command: "node fix.mjs" } }).out.hookSpecificOutput.additionalContext, /open B\b/);
+  const b = fs.readFileSync(es(ctx, ["open", "B"]).match(/- (\S+chunk-1\.md)/)[1], "utf8");
+  assert.match(b, /The script of session B added this rule/);
+  assert.doesNotMatch(b, /Session A added this rule/);
+});
+
 test("es log and warnings: a logged error is in the next session's procedure", () => {
   const ctx = setup();
   es(ctx, ["log"], JSON.stringify([{ phrase: "stands in", correction: "is in", kind: "calque", file: "docs/guide.md", check: "fast" }]));

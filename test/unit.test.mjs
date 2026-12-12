@@ -236,7 +236,7 @@ test("languages: nothing outside languages/ names a language or a language's fil
 
 // Task 4: the store, and Task 5: the log
 
-import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread } from "../lib/store.mjs";
+import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread, claimWrites, fileWrites } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
 import { writeChunks, readerLines, closeBatches } from "../lib/pending.mjs";
 import { termsSection } from "../lib/terms.mjs";
@@ -262,6 +262,23 @@ test("store: known passages, roots, unread files, sessions and checked marks rou
   assert.equal(isChecked("commit", messageKey("A  message\nhere"), env), false);
   markChecked("commit", messageKey("A message here"), env);
   assert.equal(isChecked("commit", messageKey("A  message\nhere"), env), true);
+});
+
+test("store: the first session to claim a write keeps it, a later write is claimed anew, and writes older than a day are dropped", () => {
+  const env = { ENGSTICKLER_HOME: tmp() };
+  const now = Date.now();
+  const day = 24 * 3600 * 1000;
+  // Each claim returns the files that the session claimed, and only those.
+  assert.deepEqual(claimWrites([{ path: "C:\\p\\a.md", mtimeMs: now }], "A", env), [{ path: "C:\\p\\a.md", mtimeMs: now }]);
+  assert.deepEqual(claimWrites([{ path: "c:/p/a.md", mtimeMs: now }], "B", env), []);
+  assert.deepEqual(Object.values(fileWrites(env)), [{ session: "A", mtimeMs: now }]);
+  assert.deepEqual(claimWrites([{ path: "c:/p/a.md", mtimeMs: now + 1 }], "B", env), [{ path: "c:/p/a.md", mtimeMs: now + 1 }]);
+  assert.deepEqual(Object.values(fileWrites(env)), [{ session: "B", mtimeMs: now + 1 }]);
+  claimWrites([{ path: "/p/old.md", mtimeMs: now - 2 * day }], "A", env);
+  claimWrites([{ path: "/p/b.md", mtimeMs: now }], "A", env);
+  assert.deepEqual(Object.values(fileWrites(env)).map((w) => w.mtimeMs).sort(), [now, now + 1]);
+  // Of several files, a session gets back only those whose writes it claimed.
+  assert.deepEqual(claimWrites([{ path: "/p/b.md", mtimeMs: now }, { path: "/p/c.md", mtimeMs: now }], "B", env), [{ path: "/p/c.md", mtimeMs: now }]);
 });
 
 test("log: the most frequent phrase comes first in the writer's warnings", () => {

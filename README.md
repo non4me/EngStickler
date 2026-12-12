@@ -61,6 +61,10 @@ there. The text the readers have read is recorded too. Only passages that are no
 readers. So when a script rewrites a whole file but changes one paragraph, only that paragraph goes to the
 readers.
 
+When two sessions run at the same time, each session records the writes that it makes. A command that one session runs
+never claims a write that the other session made while the command ran. An edit made with the Edit or Write
+tool is an example of such a write.
+
 ## Status
 
 Stage 1: the plugin is built for its author's own use. The `languages/` folder contains a folder for each
