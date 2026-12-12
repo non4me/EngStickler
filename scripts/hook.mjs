@@ -8,7 +8,7 @@ import { loadConfig, classify, stateDir } from "../lib/config.mjs";
 import { termFiles, termsSection } from "../lib/terms.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
 import { getSession, saveSession, newSession, updateSession, isChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf, claimWrites } from "../lib/store.mjs";
-import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, projectRoot, openKeys } from "../lib/pending.mjs";
+import { ensureSetUp, absorb, absorbHead, changedSince, loadSession, prepareBatch, readerLines, projectRoot, openKeys } from "../lib/pending.mjs";
 import { loadCalques, instantFindings, formatInstant } from "../lib/instant.mjs";
 import { isCommit, commitMessage } from "../lib/git.mjs";
 import { isEnglishProse, passages, jsonStrings, useLanguage } from "../lib/extract.mjs";
@@ -254,11 +254,12 @@ async function main() {
     const since = (s.bashSince ?? s.lastScan ?? scanStart) - 1000;
     const changed = changedSince(since, cwd, cfg, env);
     if (IMPORTS_TEXT.test(cmd)) {
-      // A checkout, pull, merge or the like brought in text the agent did not write: it becomes known unread.
+      // A checkout, a pull, a merge or a similar git command can bring in only the text that git has at HEAD. That text becomes known
+      // without being read. The rest of each file, including anything that a script on the same command line wrote, is read as usual.
       const unread = unreadFiles(env);
-      absorb(changed.filter((p) => !unread[keyOf(p)]), cfg, { cwd, env });
+      absorbHead(changed.filter((p) => !unread[keyOf(p)]), cfg, { cwd, env });
     }
-    const mine = IMPORTS_TEXT.test(cmd) ? [] : ownWrites(id, changed);
+    const mine = ownWrites(id, changed);
     updateSession(
       id,
       (x) => {

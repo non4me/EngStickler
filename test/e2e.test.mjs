@@ -337,6 +337,47 @@ test("post-bash: a checkout brings in a teammate's text, which is not sent to th
   assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out, null);
 });
 
+test("post-bash: a checkout and a script on one command line: the text at HEAD is not read, the script's English is", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  // A teammate commits a paragraph after the session has started, so the session has not recorded it.
+  const guide = path.join(ctx.proj, "docs", "guide.md");
+  const paras = [...ctx.paras];
+  paras[5] = "A teammate committed this paragraph after the session started.";
+  const committed = paras.join("\n\n") + "\n";
+  fs.writeFileSync(guide, committed);
+  ctx.git("commit", "-q", "-am", "Guide: a paragraph from a teammate");
+  fs.writeFileSync(guide, committed.replace("teammate committed", "user is still editing"));
+  // The checkout restores the committed text, and the script then appends a new paragraph.
+  const out = script(ctx, guide, committed + "\nThe script appended this paragraph after the checkout.\n", "git checkout docs && node draft.mjs");
+  assert.match(out.hookSpecificOutput.additionalContext, /open s1\b/);
+  const text = fs.readFileSync(es(ctx, ["open", "s1"]).match(/- (\S+chunk-1\.md)/)[1], "utf8");
+  assert.match(text, /appended this paragraph after the checkout/);
+  assert.doesNotMatch(text, /teammate committed|still editing|Paragraph \d+ of the guide/);
+});
+
+test("post-bash: a pull in a repository of the user's own under ~/.claude brings in text that is not read", () => {
+  const ctx = setup();
+  const repo = path.join(ctx.base, "home", ".claude", "skills", "demo");
+  const skill = path.join(repo, "SKILL.md");
+  const git = (...args) => spawnSync("git", ["-C", repo, ...args], { env: ctx.env, encoding: "utf8" });
+  fs.mkdirSync(repo, { recursive: true });
+  git("init", "-q");
+  fs.writeFileSync(skill, "# Demo\n\nThe skill shows one plain thing.\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "Demo: the first version of the skill");
+  hook(ctx, "session-start", { source: "startup" });
+  // New English text is committed without the plugin's hooks, so the working tree matches HEAD.
+  fs.appendFileSync(skill, "\nThe author of the skill added this paragraph upstream.\n");
+  git("commit", "-q", "-am", "Demo: a paragraph from the author");
+  const command = `git -C ${repo} pull`;
+  hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command } });
+  const t = new Date(Date.now() + 5000 + ++tick * 1000);
+  fs.utimesSync(skill, t, t);
+  assert.equal(hook(ctx, "post-bash", { tool_name: "Bash", tool_input: { command } }).out, null);
+  assert.match(es(ctx, ["open", "s1"]), /Nothing to read/);
+});
+
 test("stop: a copied file and files git ignores are not sent to the readers", () => {
   const ctx = setup();
   fs.writeFileSync(path.join(ctx.proj, ".gitignore"), "cache/\n");

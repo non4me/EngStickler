@@ -238,7 +238,8 @@ test("languages: nothing outside languages/ names a language or a language's fil
 
 import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread, claimWrites, fileWrites } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
-import { writeChunks, readerLines, closeBatches } from "../lib/pending.mjs";
+import { writeChunks, readerLines, closeBatches, headTexts } from "../lib/pending.mjs";
+import { spawnSync } from "node:child_process";
 import { termsSection } from "../lib/terms.mjs";
 import { isCommit, commitMessage } from "../lib/git.mjs";
 
@@ -399,6 +400,26 @@ test("readerLines: the number of readers to run in parallel on each chunk", () =
   assert.match(readerLines({ chunks }, { ...opts, readers: 1 })[0], /^Run engstickler:reader on each of:/);
   assert.match(readerLines({ chunks }, { ...opts, readers: 0 })[0], /^Run engstickler:reader on each of:/);
   assert.doesNotMatch(readerLines({ chunks }, { ...opts, readers: 2 }).join("\n"), /thorough|fast/i);
+});
+
+test("headTexts: the committed text of tracked files, two in one call; nothing for a file with no version at HEAD", () => {
+  const repo = tmp();
+  const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { encoding: "utf8" });
+  git("init", "-q");
+  // The non-ASCII text comes first, so that a parser that counted characters instead of bytes would misread the next answer.
+  const wide = "# Заметки\n\nThe rule — «правило» — applies ✓.\n";
+  const plain = "A plain committed paragraph.\n";
+  put(repo, "docs/wide.md", wide);
+  put(repo, "plain.md", plain);
+  git("add", "-A");
+  git("commit", "-q", "-m", "Two files");
+  put(repo, "plain.md", "The working tree has changed since the commit.\n");
+  put(repo, "docs/new.md", "A file that git does not track.\n");
+  const outside = path.join(tmp(), "notes.md");
+  put(path.dirname(outside), "notes.md", "A file outside any repository.\n");
+  const texts = headTexts([path.join(repo, "docs", "wide.md"), path.join(repo, "plain.md"), path.join(repo, "docs", "new.md"), outside, path.join(repo, "gone.md"), path.join(repo, "no", "dir.md")]);
+  assert.deepEqual([...texts.values()], [wide, plain]);
+  assert.equal(texts.get(path.join(repo, "plain.md")), plain);
 });
 
 test("closeBatches: a batch opened when chunks were still split into fast and thorough ones closes by its passages", () => {
