@@ -27,11 +27,6 @@ const readStdin = async () => {
 };
 const print = (o) => process.stdout.write(JSON.stringify(o));
 
-const readerBrief = (root) =>
-  `Give each reader: the project root ${root}, the chunk file's path, the language to translate into (${lang.name})` +
-  (terms.length ? `, and the term files ${terms.join(", ")}` : "") +
-  ".";
-
 function procedure(id) {
   const lines = [
     `EngStickler checks every English text you write for this user, who talks to you in ${lang.name}.`,
@@ -44,16 +39,16 @@ function procedure(id) {
       "Act on the report after the user answers, before your next message to the user.",
     "",
     'When a hook holds back your response or a commit with a message that begins "EngStickler:":',
-    "1. Start the readers on each chunk file the hook's message names, in the background: " +
-      "the agent `engstickler:reader` on a chunk for the fast check; `engstickler:reader` and `engstickler:reader-thorough` in parallel on a chunk for the thorough check. " +
-      "The message says what to give them. End your response without waiting for them, and act on their reports when they arrive.",
+    "1. Start the readers `engstickler:reader` on each chunk file the hook's message names, in the background. " +
+      "The message says how many readers to run in parallel on each chunk and what to give them. " +
+      "End your response without waiting for them, and act on their reports when they arrive.",
     `2. Compare each reader's ${lang.name} translation with what you meant. Where they agree, keep the English. ` +
       "Where they differ, or where a reader reports a phrase that reads two ways or that a native writer would not use, rewrite the English. " +
       "Search for each flagged phrase in the other files that EngStickler checks, and fix every occurrence.",
     "3. Never change the meaning the user intended without the user's agreement: propose such a change instead. " +
       "You may reject a finding you judge to be a false alarm, but give your reason.",
     `4. Log every error you confirmed: pipe a JSON array of objects with the keys "phrase", "correction", ` +
-      `"kind" (calque, collocation, ambiguity or grammar), "file" and "check" (fast or thorough) to: node "${es}" log`,
+      `"kind" (calque, collocation, ambiguity or grammar), "file" and "check" (batch or commit) to: node "${es}" log`,
     "5. Mark the batch as read with the command the hook's message gives.",
     "A commit waits until every batch is marked as read. Before you show the user a text for their approval, wait for its readers too.",
     "In your answer to the user, say in one short line what was fixed. Do not show the findings.",
@@ -134,7 +129,7 @@ async function main() {
     const reason = [
       `EngStickler: the English written in this response has not been read yet (batch ${batch.n}).`,
       "Start the readers in the background (run_in_background), and do not wait for them.",
-      ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms }),
+      ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms, readers: cfg.limits.readers }),
       "Then end your response.",
       `When the readers report, follow the EngStickler procedure given at the start of the session, and mark the batch as read with: node "${es}" checked ${id} ${batch.n}`,
     ];
@@ -161,7 +156,7 @@ async function main() {
       return deny(
         [
           `EngStickler: the English written in this response has not been read yet (batch ${batch.n}).`,
-          ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms }),
+          ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms, readers: cfg.limits.readers }),
           "Fix what the readers report, as the EngStickler procedure says. Then mark the batch as read with:",
           `node "${es}" checked ${id} ${batch.n}`,
           "After that, run the commit again.",
@@ -185,7 +180,7 @@ async function main() {
         return deny(
           [
             "EngStickler: the commit message has not been read yet.",
-            `Run engstickler:reader on ${chunk}. ${readerBrief(projectRoot(cwd))}`,
+            ...readerLines({ chunks: [{ file: chunk, words: msg.split(/\s+/).filter(Boolean).length }] }, { root: projectRoot(cwd), language: lang.name, terms, readers: cfg.limits.readers }),
             "Fix the message as the EngStickler procedure says.",
             `Then mark the final message as read: pipe it to node "${es}" checked-commit ${id}`,
             "(with nothing piped in, the message as it stands in the chunk is marked).",

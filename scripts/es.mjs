@@ -40,7 +40,7 @@ switch (cmd) {
     const lines = [
       `EngStickler: the English text written so far in this response is batch ${batch.n}.`,
       "Start the readers in the background (run_in_background) now, without waiting for them, and then write your message.",
-      ...readerLines(batch, { root: projectRoot(process.cwd()), language: languageInfo(cfg.language).name, terms }),
+      ...readerLines(batch, { root: projectRoot(process.cwd()), language: languageInfo(cfg.language).name, terms, readers: cfg.limits.readers }),
       `When the readers report, follow the EngStickler procedure given at the start of the session, and mark the batch as read with: node "${fileURLToPath(import.meta.url)}" checked ${args[0]} ${batch.n}`,
     ];
     console.log(lines.join("\n"));
@@ -66,7 +66,7 @@ switch (cmd) {
   }
   case "pending": {
     const pending = collectPending({ sessionId: args[0] || "default", cwd: process.cwd(), cfg, env });
-    for (const f of pending) console.log(`${f.path}: ${f.passages.length} passage(s)${f.instruction ? ", thorough" : ""}`);
+    for (const f of pending) console.log(`${f.path}: ${f.passages.length} passage(s)`);
     if (!pending.length) console.log("Nothing unread.");
     break;
   }

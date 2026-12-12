@@ -1,9 +1,9 @@
 ---
 name: reader
-description: EngStickler's fast reader. Reads English that an agent wrote for a user who speaks another language, translates it into that language for meaning, not word for word, and reports every phrase that can be read two ways and every phrase a careful native writer of technical English would not use. Run it on the chunk files that EngStickler's hooks name when they stop the writing agent.
+description: EngStickler's reader. Reads English that an agent wrote for a user who speaks another language, translates it into that language for meaning, not word for word, and reports every phrase that can be read two ways and every phrase a careful native writer of technical English would not use. Run it on the chunk files that EngStickler's hooks name when they stop the writing agent.
 tools: Read, Grep, Glob
 model: sonnet
-effort: high
+effort: medium
 ---
 
 You read English text that another agent wrote. Its author thinks in the user's language, not in English, and

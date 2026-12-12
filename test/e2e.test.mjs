@@ -89,7 +89,7 @@ test("stop: a paragraph a script changed is sent alone; after checked the stop p
   script(ctx, guide, paras.join("\n\n") + "\n");
   const { out } = hook(ctx, "stop", { stop_hook_active: false });
   assert.equal(out.decision, "block");
-  const chunk = out.reason.match(/- (\S+fast-1\.md)/)[1];
+  const chunk = out.reason.match(/- (\S+chunk-1\.md)/)[1];
   const text = fs.readFileSync(chunk, "utf8");
   assert.match(text, /readers check the English/);
   assert.doesNotMatch(text, /Paragraph 6 /);
@@ -125,12 +125,12 @@ test("stop: the readers run in the background; the end of a response is held bac
   assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out, null);
   assert.match(es(ctx, ["pending", "s1"]), /guide\.md/);
   // New English text goes into a batch of its own; the first batch's chunk is kept for the readers still reading it.
-  const firstChunk = first.reason.match(/- (\S+fast-1\.md)/)[1];
+  const firstChunk = first.reason.match(/- (\S+chunk-1\.md)/)[1];
   paras[9] = "Paragraph nine was written while the first batch was being read.";
   script(ctx, guide, paras.join("\n\n") + "\n");
   const second = hook(ctx, "stop", { stop_hook_active: false }).out;
   assert.match(second.reason, /checked s1 2\b/);
-  const secondChunk = second.reason.match(/- (\S+fast-1\.md)/)[1];
+  const secondChunk = second.reason.match(/- (\S+chunk-1\.md)/)[1];
   assert.notEqual(secondChunk, firstChunk);
   assert.match(fs.readFileSync(firstChunk, "utf8"), /new second paragraph/);
   const text = fs.readFileSync(secondChunk, "utf8");
@@ -154,7 +154,7 @@ test("es open: the batch is opened before the response ends, so the stop hook le
   assert.match(out, /batch 1\b/);
   assert.match(out, /in the background/);
   assert.match(out, /checked s1 1\b/);
-  const chunk = out.match(/- (\S+fast-1\.md)/)[1];
+  const chunk = out.match(/- (\S+chunk-1\.md)/)[1];
   assert.match(fs.readFileSync(chunk, "utf8"), /asks the user a question/);
   // The stop hook finds nothing unread, so it does not hold the response back.
   assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out, null);
@@ -185,7 +185,7 @@ test("stop: a sentence fixed in response to the readers' findings is read once m
   es(ctx, ["checked", "s1"]);
   const reread = hook(ctx, "stop", { stop_hook_active: false }).out;
   assert.equal(reread.decision, "block");
-  assert.match(fs.readFileSync(reread.reason.match(/- (\S+fast-1\.md)/)[1], "utf8"), /that the agent writes/);
+  assert.match(fs.readFileSync(reread.reason.match(/- (\S+chunk-1\.md)/)[1], "utf8"), /that the agent writes/);
   // The fix of the fix is accepted without another reading.
   paras[4] = "The readers check each paragraph that the agent writes for the user.";
   script(ctx, guide, paras.join("\n\n") + "\n");
@@ -281,15 +281,26 @@ test("post-edit: code is read for its comments only", () => {
   assert.equal(hook(ctx, "post-edit", { tool_name: "Edit", tool_input: { file_path: path.join(ctx.proj, "src.js"), new_string: code } }).out, null);
 });
 
-test("stop: an instruction file goes to the thorough check; a change to code alone passes", () => {
+test("stop: an instruction file gets the same check as any other file, two readers in parallel; a change to code alone passes", () => {
   const ctx = setup();
   hook(ctx, "session-start", { source: "startup" });
   script(ctx, path.join(ctx.proj, "src.js"), "// Reads the configuration of the user.\nconst a = 2;\n");
   assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out, null);
   script(ctx, path.join(ctx.proj, "CLAUDE.md"), "This file now tells the agent where every document of the project is kept.\n");
   const { out } = hook(ctx, "stop", { stop_hook_active: false });
-  assert.match(out.reason, /thorough-1\.md/);
-  assert.doesNotMatch(out.reason, /fast-1\.md/);
+  assert.match(out.reason, /Run 2 engstickler:reader agents in parallel on each of:\n- \S+chunk-1\.md/);
+  assert.doesNotMatch(out.reason, /thorough|fast-1/);
+});
+
+test("limits.readers: the number of readers is the same for a batch and for a commit message", () => {
+  const ctx = setup();
+  fs.writeFileSync(path.join(ctx.env.ENGSTICKLER_HOME, "config.json"), JSON.stringify({ language: "ru", limits: { readers: 3 } }));
+  hook(ctx, "session-start", { source: "startup" });
+  script(ctx, path.join(ctx.proj, "docs", "guide.md"), "A paragraph that three readers read at the same time.\n");
+  assert.match(es(ctx, ["open", "s1"]), /Run 3 engstickler:reader agents in parallel on each of:/);
+  es(ctx, ["checked", "s1"]);
+  const denied = hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: 'git commit -am "Guide: a paragraph that three readers read"' } }).out;
+  assert.match(denied.hookSpecificOutput.permissionDecisionReason, /Run 3 engstickler:reader agents in parallel on each of:\n- \S+commit-chunk\.md/);
 });
 
 test("pre-edit: the text a file had before the agent's first edit is not sent, the agent's text is", () => {
@@ -300,7 +311,7 @@ test("pre-edit: the text a file had before the agent's first edit is not sent, t
   hook(ctx, "pre-edit", { tool_name: "Edit", tool_input: { file_path: guide } });
   fs.appendFileSync(guide, "\nThe agent added this paragraph with the edit tool.\n");
   const { out } = hook(ctx, "stop", { stop_hook_active: false });
-  const text = fs.readFileSync(out.reason.match(/- (\S+fast-1\.md)/)[1], "utf8");
+  const text = fs.readFileSync(out.reason.match(/- (\S+chunk-1\.md)/)[1], "utf8");
   assert.match(text, /The agent added this paragraph/);
   assert.doesNotMatch(text, /The user added this paragraph/);
 });
@@ -313,7 +324,7 @@ test("pre-edit and stop: a new file outside the project is read whole", () => {
   fs.mkdirSync(path.dirname(other), { recursive: true });
   fs.writeFileSync(other, "These notes were written in this session by the agent.\n");
   const { out } = hook(ctx, "stop", { stop_hook_active: false });
-  assert.match(fs.readFileSync(out.reason.match(/- (\S+fast-1\.md)/)[1], "utf8"), /written in this session/);
+  assert.match(fs.readFileSync(out.reason.match(/- (\S+chunk-1\.md)/)[1], "utf8"), /written in this session/);
 });
 
 test("skipDirs: a file in a folder it names is never checked, whether the agent edits it or a command changes it; a file elsewhere still is", () => {
@@ -339,7 +350,7 @@ test("skipDirs: a file in a folder it names is never checked, whether the agent 
   hook(ctx, "pre-edit", { tool_name: "Write", tool_input: { file_path: other } });
   fs.mkdirSync(path.dirname(other), { recursive: true });
   fs.writeFileSync(other, content);
-  const text = fs.readFileSync(hook(ctx, "stop", { stop_hook_active: false }).out.reason.match(/- (\S+fast-1\.md)/)[1], "utf8");
+  const text = fs.readFileSync(hook(ctx, "stop", { stop_hook_active: false }).out.reason.match(/- (\S+chunk-1\.md)/)[1], "utf8");
   assert.match(text, /other[\\/]fix\.mjs/);
   assert.doesNotMatch(text, /scratchpad|plan\.md/);
 });

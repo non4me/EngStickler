@@ -41,23 +41,21 @@ test("walk: finds what the globs name, prunes excluded and unreachable folders",
   assert.deepEqual(mem, ["projects/p/memory/m.md"]);
 });
 
-test("classify: kind, instruction, article, and what is out of scope", () => {
+test("classify: kind, article, and what is out of scope; an instruction file is classified as any other file", () => {
   const home = tmp();
   const env = { ENGSTICKLER_USER_HOME: home };
   const proj = tmp();
   const at = (rel) => classify(path.join(proj, rel), DEFAULTS, { root: proj, env });
   assert.equal(at("specs/x.json").kind, "json");
-  assert.equal(at("CLAUDE.md").instruction, true);
-  assert.equal(at("docs/guide.md").instruction, false);
+  assert.deepEqual(Object.keys(at("CLAUDE.md")).sort(), ["article", "kind", "rel", "root"]);
+  assert.equal(at("CLAUDE.md").kind, "markdown");
   assert.equal(at("_promo/articles/a.md").article, true);
   assert.equal(at("src/x.png"), null);
   assert.equal(at("node_modules/p/README.md"), null);
   assert.equal(at("package.json"), null);
   const skill = path.join(home, ".claude", "skills", "s", "SKILL.md");
-  const c = classify(skill, DEFAULTS, { env });
-  assert.equal(c.instruction, true);
-  const note = classify(path.join(home, ".claude", ".ai_docs", "n.md"), DEFAULTS, { env });
-  assert.equal(note.instruction, false);
+  assert.equal(classify(skill, DEFAULTS, { env }).kind, "markdown");
+  assert.equal(classify(path.join(home, ".claude", ".ai_docs", "n.md"), DEFAULTS, { env }).kind, "markdown");
   assert.equal(classify(path.join(home, ".claude", "plugins", "p", "README.md"), DEFAULTS, { env }), null);
 });
 
@@ -77,7 +75,7 @@ test("classify: a file in a folder that skipDirs names is out of scope, wherever
   assert.equal(classify(path.join(proj, "notes", "a.md"), abs, { root: proj, env }), null);
   assert.equal(classify(path.join(proj, "notes-old", "a.md"), abs, { root: proj, env }).kind, "markdown");
   assert.equal(classify(path.join(home, ".claude", "skills", "old", "SKILL.md"), abs, { env }), null);
-  assert.equal(classify(path.join(home, ".claude", "skills", "new", "SKILL.md"), abs, { env }).instruction, true);
+  assert.equal(classify(path.join(home, ".claude", "skills", "new", "SKILL.md"), abs, { env }).kind, "markdown");
 });
 
 // Task 3: English passages
@@ -240,7 +238,7 @@ test("languages: nothing outside languages/ names a language or a language's fil
 
 import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
-import { writeChunks } from "../lib/pending.mjs";
+import { writeChunks, readerLines, closeBatches } from "../lib/pending.mjs";
 import { isCommit, commitMessage } from "../lib/git.mjs";
 
 test("store: known passages, roots, unread files, sessions and checked marks round-trip; slashes do not matter", () => {
@@ -276,20 +274,44 @@ test("log: the most frequent phrase comes first in the writer's warnings", () =>
   assert.equal(warnings(1, env).split("\n").length, 1);
 });
 
-test("writeChunks: instruction files go to thorough chunks; a chunk stays within its word limit", () => {
+test("writeChunks: every file's passages go to chunks of one kind, each within its word limit", () => {
   const dir = tmp();
   const para = (n) => ({ where: `line ${n}`, text: Array.from({ length: 40 }, () => "word").join(" ") });
   const pending = [
-    { path: "/p/docs/a.md", instruction: false, passages: [para(1), para(3), para(5)] },
-    { path: "/p/CLAUDE.md", instruction: true, passages: [para(1)] },
+    { path: "/p/docs/a.md", passages: [para(1), para(3), para(5)] },
+    { path: "/p/CLAUDE.md", passages: [para(1)] },
   ];
   const chunks = writeChunks(pending, dir, 100);
-  assert.deepEqual(chunks.map((c) => [path.basename(c.file), c.thorough, c.words]), [
-    ["fast-1.md", false, 80],
-    ["fast-2.md", false, 40],
-    ["thorough-1.md", true, 40],
+  assert.deepEqual(chunks.map((c) => [path.basename(c.file), c.words]), [
+    ["chunk-1.md", 80],
+    ["chunk-2.md", 80],
   ]);
   assert.match(fs.readFileSync(chunks[0].file, "utf8"), /^### \/p\/docs\/a\.md · line 1/);
+  assert.match(fs.readFileSync(chunks[1].file, "utf8"), /### \/p\/CLAUDE\.md · line 1/);
+});
+
+test("readerLines: the number of readers to run in parallel on each chunk", () => {
+  const chunks = [{ file: "/s/chunk-1.md", words: 12 }];
+  const opts = { root: "/p", language: "Russian", terms: [] };
+  assert.match(readerLines({ chunks }, { ...opts, readers: 2 })[0], /^Run 2 engstickler:reader agents in parallel on each of:\n- \/s\/chunk-1\.md \(12 words\)$/);
+  assert.match(readerLines({ chunks }, { ...opts, readers: 1 })[0], /^Run engstickler:reader on each of:/);
+  assert.match(readerLines({ chunks }, { ...opts, readers: 0 })[0], /^Run engstickler:reader on each of:/);
+  assert.doesNotMatch(readerLines({ chunks }, { ...opts, readers: 2 }).join("\n"), /thorough|fast/i);
+});
+
+test("closeBatches: a batch opened when chunks were still split into fast and thorough ones closes by its passages", () => {
+  const env = { ENGSTICKLER_HOME: tmp() };
+  const dir = path.join(env.ENGSTICKLER_HOME, "sessions", "old", "chunks", "b1");
+  put(dir, "fast-1.md");
+  put(dir, "thorough-1.md");
+  const p = { path: "/p/docs/a.md", key: passageKey("A passage read before the change."), text: "A passage read before the change.", depth: 0 };
+  saveSession("old", { ...newSession(), nextBatch: 2, batches: { 1: { dir, passages: [p] } } }, env);
+  markUnread([p.path], "old", env);
+  assert.equal(closeBatches("old", [], env), 1);
+  assert.equal(fs.existsSync(dir), false);
+  assert.ok(knownPassages(env).has(p.key));
+  assert.deepEqual(unreadFiles(env), {});
+  assert.deepEqual(getSession("old", env).batches, {});
 });
 
 // Task 6: git commands
@@ -350,14 +372,11 @@ import { gradeReport } from "../lib/bench.mjs";
 
 const repoFile = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
 const frontmatter = (t) => Object.fromEntries([...t.split("---")[1].matchAll(/^(\w+): (.*)$/gm)].map((m) => [m[1], m[2]]));
-const body = (t) => t.split("---").slice(2).join("---");
 
-test("readers: the two bodies are identical; each runs on its own model and effort", () => {
-  const fast = repoFile("agents/reader.md");
-  const thorough = repoFile("agents/reader-thorough.md");
-  assert.equal(body(fast), body(thorough));
-  assert.deepEqual([frontmatter(fast).name, frontmatter(fast).model, frontmatter(fast).effort], ["reader", "sonnet", "high"]);
-  assert.deepEqual([frontmatter(thorough).name, frontmatter(thorough).model, frontmatter(thorough).effort], ["reader-thorough", "fable", "medium"]);
+test("reader: one kind of reader, on Sonnet at medium effort", () => {
+  const reader = repoFile("agents/reader.md");
+  assert.deepEqual([frontmatter(reader).name, frontmatter(reader).model, frontmatter(reader).effort], ["reader", "sonnet", "medium"]);
+  assert.deepEqual(fs.readdirSync(new URL("../agents/", import.meta.url)), ["reader.md"]);
 });
 
 test("manifest and hooks: the plugin is engstickler and every hook calls the one script", () => {
