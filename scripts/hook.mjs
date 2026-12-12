@@ -6,10 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, classify, expandHome, stateDir } from "../lib/config.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
-import { getSession, saveSession, newSession, updateSession, isChecked, markChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf } from "../lib/store.mjs";
-import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, writeChunks, projectRoot } from "../lib/pending.mjs";
+import { getSession, saveSession, newSession, updateSession, isChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf } from "../lib/store.mjs";
+import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, projectRoot } from "../lib/pending.mjs";
 import { loadCalques, instantFindings, formatInstant } from "../lib/instant.mjs";
-import { isCommit, isPush, movesHead, commitMessage, pushTarget, pushPending } from "../lib/git.mjs";
+import { isCommit, commitMessage } from "../lib/git.mjs";
 import { isEnglishProse, passages, jsonStrings, useLanguage } from "../lib/extract.mjs";
 import { warnings } from "../lib/log.mjs";
 
@@ -43,7 +43,7 @@ function procedure(id) {
     "- When a reader's report arrives while the user has not yet answered your last message, run nothing and write nothing. " +
       "Act on the report after the user answers, before your next message to the user.",
     "",
-    'When a hook holds back your response, a commit or a push with a message that begins "EngStickler:":',
+    'When a hook holds back your response or a commit with a message that begins "EngStickler:":',
     "1. Start the readers on each chunk file the hook's message names, in the background: " +
       "the agent `engstickler:reader` on a chunk for the fast check; `engstickler:reader` and `engstickler:reader-thorough` in parallel on a chunk for the thorough check. " +
       "The message says what to give them. End your response without waiting for them, and act on their reports when they arrive.",
@@ -55,7 +55,7 @@ function procedure(id) {
     `4. Log every error you confirmed: pipe a JSON array of objects with the keys "phrase", "correction", ` +
       `"kind" (calque, collocation, ambiguity or grammar), "file" and "check" (fast or thorough) to: node "${es}" log`,
     "5. Mark the batch as read with the command the hook's message gives.",
-    "A commit or a push waits until every batch is marked as read. Before you show the user a text for their approval, wait for its readers too.",
+    "A commit waits until every batch is marked as read. Before you show the user a text for their approval, wait for its readers too.",
     "In your answer to the user, say in one short line what was fixed. Do not show the findings.",
   ];
   const w = warnings(cfg.limits.warnings, env);
@@ -145,13 +145,26 @@ async function main() {
     const cmd = ti.command ?? "";
     const deny = (reason) => print({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
     const open = Object.keys(loadSession(id, env).batches ?? {});
-    if (open.length && (isCommit(cmd) || isPush(cmd))) {
+    if (open.length && isCommit(cmd)) {
       return deny(
         [
           `EngStickler: the English of ${open.length > 1 ? "batches" : "batch"} ${open.join(", ")} has not been read, or the readers' findings on that English are not settled.`,
           "Wait for the readers, and fix what they report, as the EngStickler procedure says. Then mark each batch as read with:",
           ...open.map((n) => `node "${es}" checked ${id} ${n}`),
-          "After that, run the commit or the push again.",
+          "After that, run the commit again.",
+        ].join("\n"),
+      );
+    }
+    // A commit made before the end of the response would carry the English written in the response before anyone read it.
+    const batch = isCommit(cmd) && prepareBatch({ sessionId: id, cwd, cfg, env });
+    if (batch) {
+      return deny(
+        [
+          `EngStickler: the English written in this response has not been read yet (batch ${batch.n}).`,
+          ...readerLines(batch, { root: projectRoot(cwd), language: lang.name, terms }),
+          "Fix what the readers report, as the EngStickler procedure says. Then mark the batch as read with:",
+          `node "${es}" checked ${id} ${batch.n}`,
+          "After that, run the commit again.",
         ].join("\n"),
       );
     }
@@ -177,28 +190,6 @@ async function main() {
             `Then mark the final message as read: pipe it to node "${es}" checked-commit ${id}`,
             "(with nothing piped in, the message as it stands in the chunk is marked).",
             "After that, run the commit again with that message.",
-          ].join("\n"),
-        );
-      }
-    }
-    if (isPush(cmd)) {
-      if (movesHead(cmd)) {
-        return deny("EngStickler: run the push as a command of its own, after the command that changes the commits, so that what it sends can be read first.");
-      }
-      const target = pushTarget(cmd, cwd);
-      const { range, pending, root } = pushPending(target, cfg, env);
-      if (range && !isChecked("push", range.key, env)) {
-        if (!pending.length) return markChecked("push", range.key, env);
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, "push-key.txt"), range.key);
-        const chunks = writeChunks(pending, path.join(dir, "push-chunks"), cfg.limits.chunkWords, { allThorough: true });
-        return deny(
-          [
-            `EngStickler: the English in the ${range.commits.length} commit(s) about to be pushed has not had the thorough check.`,
-            `Run engstickler:reader and engstickler:reader-thorough in parallel on each of:\n${chunks.map((c) => `- ${c.file} (${c.words} words)`).join("\n")}`,
-            readerBrief(root),
-            `Fix what the readers report, as the EngStickler procedure says, and commit the fixes. Then run: node "${es}" checked-push ${id}`,
-            "After that, push again.",
           ].join("\n"),
         );
       }

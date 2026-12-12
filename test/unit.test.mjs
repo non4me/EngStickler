@@ -241,7 +241,7 @@ test("languages: nothing outside languages/ names a language or a language's fil
 import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
 import { writeChunks } from "../lib/pending.mjs";
-import { isCommit, isPush, movesHead, commitMessage, pushTarget } from "../lib/git.mjs";
+import { isCommit, commitMessage } from "../lib/git.mjs";
 
 test("store: known passages, roots, unread files, sessions and checked marks round-trip; slashes do not matter", () => {
   const env = { ENGSTICKLER_HOME: tmp() };
@@ -321,25 +321,13 @@ test("commitMessage: -m values, heredocs, PowerShell here-strings, -F, and none"
   assert.deepEqual(commitMessage("git commit -F missing-file.txt", dir), { unreadable: true });
 });
 
-test("isCommit, isPush, movesHead and pushTarget: what a command line does with git", () => {
-  assert.ok(isPush("git -C x push origin main"));
-  assert.ok(isPush("npm test && git push"));
-  assert.ok(!isPush("echo git push"));
+test("isCommit: a git commit anywhere in a command line, but not in the text of a heredoc or in another command's arguments", () => {
   assert.ok(isCommit("git add . && git commit -m 'x'"));
+  assert.ok(isCommit("git -C x commit -F msg.txt"));
   assert.ok(!isCommit("git log --grep commit"));
-  const heredoc = "git commit -m \"$(cat <<'EOF'\nThen run git push to publish.\nEOF\n)\"";
-  assert.ok(isCommit(heredoc));
-  assert.ok(!isPush(heredoc));
-  assert.ok(movesHead('git commit -m "x" && git push'));
-  assert.ok(!movesHead("git push origin main"));
-  const at = (cmd) => pushTarget(cmd, "/w/a");
-  assert.deepEqual(at("git push").refs, ["HEAD"]);
-  assert.deepEqual(at("git push origin develop").refs, ["develop"]);
-  assert.deepEqual(at("git push -u origin feature:main").refs, ["feature"]);
-  assert.deepEqual(at("git push origin --delete old-feature").refs, []);
-  assert.deepEqual(at("git push origin :old-feature").refs, []);
-  assert.equal(path.resolve(at("git -C ../b push").dir), path.resolve("/w/b"));
-  assert.equal(path.resolve(at("cd /w/c && git push").dir), path.resolve("/w/c"));
+  assert.ok(!isCommit("echo git commit"));
+  assert.ok(!isCommit("git push origin main"));
+  assert.ok(!isCommit("git push && cat <<'EOF'\nThen run git commit to record it.\nEOF"));
 });
 
 test("passages: a byte-order mark before JSON, and a long block with no blank lines", () => {

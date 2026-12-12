@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// EngStickler's commands for the agent: open | checked [batch] | checked-commit | checked-push | log | warnings | pending | bench-grade.
+// EngStickler's commands for the agent: open | checked [batch] | checked-commit | log | warnings | pending | bench-grade.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,13 +54,6 @@ switch (cmd) {
     console.log("EngStickler: the commit message is marked as read.");
     break;
   }
-  case "checked-push": {
-    if (!args[0]) throw new Error("usage: es.mjs checked-push <session id>");
-    const key = fs.readFileSync(path.join(sessionDir(args[0], env), "push-key.txt"), "utf8").trim();
-    markChecked("push", key, env);
-    console.log("EngStickler: the push is marked as checked.");
-    break;
-  }
   case "log": {
     const entries = JSON.parse((await readStdin()) || "[]");
     const n = appendErrors(Array.isArray(entries) ? entries : [entries], { project: path.basename(projectRoot(process.cwd())), env });
@@ -84,6 +77,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.log("usage: es.mjs open <session> | checked <session> [batch]... | checked-commit <session> | checked-push <session> | log | warnings [n] | pending [session] | bench-grade <report>...");
+    console.log("usage: es.mjs open <session> | checked <session> [batch]... | checked-commit <session> | log | warnings [n] | pending [session] | bench-grade <report>...");
     process.exitCode = 1;
 }

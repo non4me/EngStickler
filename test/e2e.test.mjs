@@ -197,7 +197,7 @@ test("stop: a sentence fixed in response to the readers' findings is read once m
   assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out.decision, "block");
 });
 
-test("pre-bash: a commit and a push wait until every batch of the session has been marked as read", () => {
+test("pre-bash: a commit waits until every batch of the session has been marked as read; a push never waits", () => {
   const ctx = setup();
   hook(ctx, "session-start", { source: "startup" });
   script(ctx, path.join(ctx.proj, "docs", "guide.md"), "A paragraph whose readers have not reported yet.\n");
@@ -208,8 +208,30 @@ test("pre-bash: a commit and a push wait until every batch of the session has be
   const denied = hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: cmd } }).out;
   assert.equal(denied.hookSpecificOutput.permissionDecision, "deny");
   assert.match(denied.hookSpecificOutput.permissionDecisionReason, /checked s1 1\b/);
-  assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: "git push" } }).out.hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: "git push" } }).out, null);
   es(ctx, ["checked", "s1", "1"]);
+  assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: cmd } }).out, null);
+});
+
+test("pre-bash: a commit and a push run before the end of the response wait until the English written in the response is read", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  const page = path.join(ctx.proj, "docs", "x.md");
+  const text = "This page was written in the response that commits it.\n";
+  hook(ctx, "pre-edit", { tool_name: "Write", tool_input: { file_path: page } });
+  fs.writeFileSync(page, text);
+  hook(ctx, "post-edit", { tool_name: "Write", tool_input: { file_path: page, content: text } });
+  const msg = "Docs: a page about the response that commits it";
+  const cmd = `git add -A && git commit -m "${msg}" && git push`;
+  const denied = hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: cmd } }).out;
+  assert.equal(denied.hookSpecificOutput.permissionDecision, "deny");
+  const reason = denied.hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /the English written in this response has not been read yet \(batch 1\)/);
+  assert.match(reason, /checked s1 1\b/);
+  assert.match(reason, /run the commit again\.$/);
+  assert.match(fs.readFileSync(reason.match(/\n- (\S+\.md) \(\d+ words\)/)[1], "utf8"), /written in the response that commits it/);
+  es(ctx, ["checked", "s1", "1"]);
+  es(ctx, ["checked-commit", "s1"], msg);
   assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: cmd } }).out, null);
 });
 
@@ -340,30 +362,25 @@ test("pre-bash: an unread commit message is denied, then allowed once marked", (
   es(ctx, ["checked-commit", "s1"], "Guide: the readers check every paragraph the agent writes");
   assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: cmd } }).out, null);
   assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: "git status" } }).out, null);
-  const chained = hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: `${cmd} && git push` } }).out;
-  assert.match(chained.hookSpecificOutput.permissionDecisionReason, /a command of its own/);
+  // A push in the same command line as a commit whose message has been read is not held back either.
+  assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: `${cmd} && git push` } }).out, null);
 });
 
-test("pre-bash: a push gets the thorough check of what it sends, then passes once marked", () => {
+test("pre-bash: a push is never held back, even when its commits carry English that nobody has read", () => {
   const ctx = setup();
   const remote = path.join(ctx.base, "remote.git");
   spawnSync("git", ["init", "-q", "--bare", remote], { env: ctx.env });
   ctx.git("remote", "add", "origin", remote);
   ctx.git("push", "-q", "-u", "origin", "main");
+  hook(ctx, "session-start", { source: "startup" });
   const paras = [...ctx.paras];
-  paras[3] = "Paragraph three now says how a push is checked before it leaves.";
+  paras[3] = "Paragraph three now says something that no reader has read.";
   fs.writeFileSync(path.join(ctx.proj, "docs", "guide.md"), paras.join("\n\n") + "\n");
-  ctx.git("commit", "-q", "-am", "Guide: a push is checked before it leaves the machine");
-  const { out } = hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: "git push" } });
-  assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
-  const chunk = out.hookSpecificOutput.permissionDecisionReason.match(/- (\S+thorough-1\.md)/)[1];
-  const text = fs.readFileSync(chunk, "utf8");
-  assert.match(text, /how a push is checked/);
-  assert.match(text, /before it leaves the machine/);
-  assert.doesNotMatch(text, /Paragraph 2 /);
-  es(ctx, ["checked-push", "s1"]);
-  assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: "git push" } }).out, null);
-  assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command: "git push origin --delete old-feature" } }).out, null);
+  ctx.git("commit", "-q", "-am", "Guide: a paragraph that no reader has read");
+  for (const command of ["git push", "git push origin main", "git push --all"]) {
+    assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command } }).out, null, command);
+  }
+  assert.equal(fs.existsSync(path.join(ctx.env.ENGSTICKLER_HOME, "sessions", "s1", "push-chunks")), false);
 });
 
 test("es log and warnings: a logged error is in the next session's procedure", () => {
