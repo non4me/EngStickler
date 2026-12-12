@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, classify, expandHome, stateDir } from "../lib/config.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
 import { getSession, saveSession, newSession, updateSession, isChecked, messageKey, sessionDir, knownPassages, passageKey, unreadFiles, keyOf } from "../lib/store.mjs";
-import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, projectRoot } from "../lib/pending.mjs";
+import { ensureSetUp, absorb, changedSince, loadSession, prepareBatch, readerLines, projectRoot, openKeys } from "../lib/pending.mjs";
 import { loadCalques, instantFindings, formatInstant } from "../lib/instant.mjs";
 import { isCommit, commitMessage } from "../lib/git.mjs";
 import { isEnglishProse, passages, jsonStrings, useLanguage } from "../lib/extract.mjs";
@@ -33,8 +33,9 @@ function procedure(id) {
     `Write English that says what the user means; never translate word for word from ${lang.name}.`,
     "",
     "Keep your last message where the user can read it:",
-    `- Before the last message of a response, run: node "${es}" open ${id}. Start in the background the readers it names, then write the message. ` +
-      "The end of the response then has nothing to hold back, and nothing appears after your message.",
+    `- In a response in which a hook said that you wrote English, run before the last message: node "${es}" open ${id}. ` +
+      "Start in the background the readers it names, then write the message. " +
+      "The end of the response then has nothing to hold back, and nothing appears after your message. In any other response, do not run it.",
     "- When a reader's report arrives while the user has not yet answered your last message, run nothing and write nothing. " +
       "Act on the report after the user answers, before your next message to the user.",
     "",
@@ -67,6 +68,37 @@ function editProse(abs, c, ti) {
   }
   const fragments = [ti.new_string, ...(ti.edits ?? []).map((e) => e.new_string)].filter((x) => typeof x === "string");
   return fragments.flatMap((f) => (c.kind === "json" ? jsonStrings(f).filter((p) => isEnglishProse(p.text)) : passages(f, c.kind)));
+}
+
+/**
+ * The note that tells the agent to open a batch before its last message, given once per response. The first file with a
+ * passage that is neither known nor in an open batch sets the session's flag. Opening a batch clears the flag. `kindOf`
+ * gives a file's kind, or null when the file is out of scope.
+ */
+function oweNote(id, paths, kindOf) {
+  const s = loadSession(id, env);
+  if (s.owed || !paths.length) return "";
+  const known = knownPassages(env);
+  const open = openKeys(s);
+  const unread = paths.some((p) => {
+    const kind = kindOf(p);
+    if (!kind) return false;
+    let text;
+    try {
+      text = fs.readFileSync(p, "utf8");
+    } catch {
+      return false;
+    }
+    return passages(text, kind).some((ps) => !known.has(passageKey(ps.text)) && !open.has(passageKey(ps.text)));
+  });
+  if (!unread) return "";
+  let first = false;
+  updateSession(id, (x) => ((first = !x.owed), Object.assign(x, { owed: true })), env);
+  // A subagent's tool calls run the same hooks under the same session id, so the note tells a subagent to ignore it.
+  return first
+    ? `EngStickler: you wrote English to a file in this response. If you are a subagent, ignore this note. ` +
+        `Otherwise run, before the last message of this response: node "${es}" open ${id}`
+    : "";
 }
 
 const IMPORTS_TEXT = /(^|[\s;&|(])git(\.exe)?(\s+-C\s+\S+)?\s+(checkout|switch|pull|merge|rebase|reset|restore|stash|cherry-pick|am|revert|clone)\b/;
@@ -116,8 +148,9 @@ async function main() {
     if (!c) return;
     const prose = editProse(abs, c, ti).map((x) => x.text).join("\n\n");
     const found = instantFindings(prose, { calques: loadCalques(lang.code), sentenceWords: cfg.limits.sentenceWords, article: c.article });
-    if (!found.length) return;
-    return print({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: formatInstant(found, c.rel) } });
+    const texts = [found.length ? formatInstant(found, c.rel) : "", oweNote(id, [abs], () => c.kind)].filter(Boolean);
+    if (!texts.length) return;
+    return print({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: texts.join("\n\n") } });
   }
 
   if (event === "stop") {
@@ -211,6 +244,8 @@ async function main() {
       },
       env,
     );
+    const note = IMPORTS_TEXT.test(cmd) ? "" : oweNote(id, changed, (p) => classify(p, cfg, { cwd, env })?.kind);
+    if (note) print({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note } });
   }
 }
 

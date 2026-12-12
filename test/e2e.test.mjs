@@ -73,11 +73,12 @@ test("session start: the procedure for the agent", () => {
   assert.match(out.hookSpecificOutput.additionalContext, /Russian/);
 });
 
-// Runs a command the way the agent does: the hooks before and after it, and the command's change between.
+// Runs a command the way the agent does: the hooks before and after it, and the change that the command makes between them.
+// Returns what the hook after the command prints.
 function script(ctx, file, text, command = "node fix.mjs") {
   hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command } });
   rewrite(file, text);
-  hook(ctx, "post-bash", { tool_name: "Bash", tool_input: { command } });
+  return hook(ctx, "post-bash", { tool_name: "Bash", tool_input: { command } }).out;
 }
 
 test("stop: a paragraph a script changed is sent alone; after checked the stop passes", () => {
@@ -168,7 +169,72 @@ test("session start: the procedure tells the agent to open the batch before its 
   const ctx = setup();
   const text = hook(ctx, "session-start", { source: "startup" }).out.hookSpecificOutput.additionalContext;
   assert.match(text, /open s1\b/);
+  assert.match(text, /In a response in which a hook said that you wrote English/);
   assert.match(text, /after the user answers/);
+});
+
+// Edits a file with the edit tools, as the agent does: the hook before the edit, the edit, and the hook after it.
+// Returns what the hook after the edit prints.
+function edit(ctx, file, text) {
+  hook(ctx, "pre-edit", { tool_name: "Edit", tool_input: { file_path: file } });
+  fs.appendFileSync(file, `\n${text}\n`);
+  return hook(ctx, "post-edit", { tool_name: "Edit", tool_input: { file_path: file, new_string: text } }).out;
+}
+
+test("post-edit: the first edit that adds English in a response gets the note to open a batch; a later edit gets it only after a batch is opened", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  const guide = path.join(ctx.proj, "docs", "guide.md");
+  const first = edit(ctx, guide, "The agent added this paragraph in the response.");
+  assert.match(first.hookSpecificOutput.additionalContext, /you wrote English to a file in this response\. If you are a subagent, ignore this note\./);
+  assert.match(first.hookSpecificOutput.additionalContext, /open s1\b/);
+  assert.equal(edit(ctx, guide, "The agent added one more paragraph in the response."), null);
+  assert.match(es(ctx, ["open", "s1"]), /batch 1\b/);
+  assert.match(edit(ctx, guide, "This paragraph was written after the batch was opened.").hookSpecificOutput.additionalContext, /open s1\b/);
+  // The stop hook opens a batch too, and so clears the flag.
+  assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out.decision, "block");
+  assert.match(edit(ctx, guide, "This paragraph was written in the next response.").hookSpecificOutput.additionalContext, /open s1\b/);
+});
+
+test("post-edit: the note and the instant check's findings come back in one text", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  const text = edit(ctx, path.join(ctx.proj, "docs", "guide.md"), "The tests run at a push.").hookSpecificOutput.additionalContext;
+  assert.match(text, /"at a push"/);
+  assert.match(text, /open s1\b/);
+});
+
+test("post-edit and post-bash: no note for an edit that adds only known text, or for a command that only reads", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  const src = path.join(ctx.proj, "src.js");
+  hook(ctx, "pre-edit", { tool_name: "Edit", tool_input: { file_path: src } });
+  fs.writeFileSync(src, "// Reads the configuration of the user.\nconst a = 2;\n");
+  assert.equal(hook(ctx, "post-edit", { tool_name: "Edit", tool_input: { file_path: src, old_string: "const a = 1;", new_string: "const a = 2;" } }).out, null);
+  // Paragraphs moved within a file are text the project already had.
+  const guide = path.join(ctx.proj, "docs", "guide.md");
+  hook(ctx, "pre-edit", { tool_name: "Edit", tool_input: { file_path: guide } });
+  fs.writeFileSync(guide, [...ctx.paras].reverse().join("\n\n") + "\n");
+  assert.equal(hook(ctx, "post-edit", { tool_name: "Edit", tool_input: { file_path: guide, new_string: ctx.paras[19] } }).out, null);
+  // The edits are dated well before the commands, so that the commands find no file changed while they ran.
+  const past = new Date(Date.now() - 60000);
+  for (const f of [src, guide]) fs.utimesSync(f, past, past);
+  for (const command of ["git status", "ls docs"]) {
+    assert.equal(hook(ctx, "pre-bash", { tool_name: "Bash", tool_input: { command } }).out, null, command);
+    assert.equal(hook(ctx, "post-bash", { tool_name: "Bash", tool_input: { command } }).out, null, command);
+  }
+  assert.match(es(ctx, ["open", "s1"]), /Nothing to read/);
+});
+
+test("post-bash: a command that writes English gets the note once in a response", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  const guide = path.join(ctx.proj, "docs", "guide.md");
+  const paras = [...ctx.paras];
+  paras[2] = "A script rewrote the third paragraph of the guide.";
+  assert.match(script(ctx, guide, paras.join("\n\n") + "\n").hookSpecificOutput.additionalContext, /open s1\b/);
+  paras[3] = "The same script then rewrote the fourth paragraph.";
+  assert.equal(script(ctx, guide, paras.join("\n\n") + "\n"), null);
 });
 
 test("stop: a sentence fixed in response to the readers' findings is read once more; a fix of that fix is accepted", () => {
@@ -277,6 +343,7 @@ test("stop: a copied file and files git ignores are not sent to the readers", ()
 
 test("post-edit: code is read for its comments only", () => {
   const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
   const code = "export function collectPending({ sessionId, cwd, cfg, env = process.env, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p }) {";
   assert.equal(hook(ctx, "post-edit", { tool_name: "Edit", tool_input: { file_path: path.join(ctx.proj, "src.js"), new_string: code } }).out, null);
 });
