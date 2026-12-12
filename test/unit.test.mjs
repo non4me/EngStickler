@@ -113,7 +113,7 @@ test("isEnglishProse: short English with no function word is English if the lang
       useLanguage(code);
       for (const s of short) assert.ok(isEnglishProse(s), `${code}: "${s}" not taken for English`);
     }
-    // A language with a list keeps its rule: an English passage contains more English function words than its own.
+    // A language with a list keeps its rule: an English passage contains more English function words than function words of that language.
     useLanguage("de");
     for (const s of short) assert.ok(!isEnglishProse(s), `de: "${s}" taken for English`);
   } finally {
@@ -268,7 +268,7 @@ test("store: the first session to claim a write keeps it, a later write is claim
   const env = { ENGSTICKLER_HOME: tmp() };
   const now = Date.now();
   const day = 24 * 3600 * 1000;
-  // Each claim returns the files that the session claimed, and only those.
+  // Each call to claimWrites returns the files that the session claimed, and only those.
   assert.deepEqual(claimWrites([{ path: "C:\\p\\a.md", mtimeMs: now }], "A", env), [{ path: "C:\\p\\a.md", mtimeMs: now }]);
   assert.deepEqual(claimWrites([{ path: "c:/p/a.md", mtimeMs: now }], "B", env), []);
   assert.deepEqual(Object.values(fileWrites(env)), [{ session: "A", mtimeMs: now }]);
@@ -328,7 +328,7 @@ test("termsSection: only the rows whose terms occur in the text as whole words, 
     ].join("\n"),
   );
   const section = (text) => termsSection(text, [file]);
-  // "Batch" matches regardless of case. "log" does not match: it is only part of "catalog" and "logins".
+  // "Batch" matches regardless of case. "log" does not match: it occurs only inside "catalog" and "logins".
   // "SourceItem" matches as one of a row's terms. The text above the file's first table comes above its rows.
   assert.equal(
     section("A Batch holds one SourceItem. The catalog lists the logins."),
@@ -375,7 +375,7 @@ test("termsSection: a term's last word matches its endings, a separator cell may
   for (const [text, term] of cases) assert.match(section(text), new RegExp(`rendering of ${term}`), text);
   // An ending never makes a term match part of a longer word.
   assert.equal(section("The catalog lists the logins."), "");
-  // The heading of level 2 is not part of the text above the rows.
+  // A level-2 heading is not part of the text above the rows.
   assert.equal(
     section("Two jobs ran."),
     ["## Terms", "", "# Terms of the house", "", "Only a row whose Note says it is the owner's is approved.", "", "| Term | Rendering | Note |", "|-|:-:|-|", "| job | the rendering of job | the owner's |", "", ""].join("\n"),

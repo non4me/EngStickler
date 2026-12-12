@@ -223,7 +223,7 @@ test("post-edit and post-bash: no note for an edit that adds only known text, or
   hook(ctx, "pre-edit", { tool_name: "Edit", tool_input: { file_path: guide } });
   fs.writeFileSync(guide, [...ctx.paras].reverse().join("\n\n") + "\n");
   assert.equal(hook(ctx, "post-edit", { tool_name: "Edit", tool_input: { file_path: guide, new_string: ctx.paras[19] } }).out, null);
-  // The edits are dated well before the commands, so that the commands find no file changed while they ran.
+  // The edited files' modification times are set well before the commands, so that the commands find no file changed while they ran.
   const past = new Date(Date.now() - 60000);
   for (const f of [src, guide]) fs.utimesSync(f, past, past);
   for (const command of ["git status", "ls docs"]) {

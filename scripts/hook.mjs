@@ -96,7 +96,8 @@ function oweNote(id, paths, kindOf) {
   if (!unread) return "";
   let first = false;
   updateSession(id, (x) => ((first = !x.owed), Object.assign(x, { owed: true })), env);
-  // A subagent's tool calls run the same hooks under the same session id, so the note tells a subagent to ignore it.
+  // A subagent's tool calls trigger the same hooks under the same session id, so the note to open a batch tells a
+  // subagent to ignore the note.
   return first
     ? `EngStickler: you wrote English to a file in this response. If you are a subagent, ignore this note. ` +
         `Otherwise run, before the last message of this response: node "${es}" open ${id}`
@@ -204,7 +205,7 @@ async function main() {
         ].join("\n"),
       );
     }
-    // A commit made before the end of the response would carry the English written in the response before anyone read it.
+    // A commit made before the end of the response would include the English written in the response before anyone had read it.
     const batch = isCommit(cmd) && prepareBatch({ sessionId: id, cwd, cfg, env });
     if (batch) {
       return deny(

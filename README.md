@@ -9,8 +9,8 @@ specifications, design documents, guides, READMEs, agent instructions, code comm
 
 ## How it works
 
-EngStickler checks English only when the agent writes it: to a file in scope, inside a repository or outside one,
-and to a commit message. The readers never read a draft, and a text that they have read is never sent to them
+EngStickler checks English only when the agent writes it to a file in scope, inside or outside a repository,
+or in a commit message. The readers never read a draft, and a text that they have read is never sent to them
 again. Nothing is read when the agent only reads. The aim is that incorrect English is never saved, so that
 nothing needs checking later.
 
@@ -112,9 +112,9 @@ patterns are relative to a project or to `~/.claude`, and these files lie outsid
 The key `terms` lists the user's term files, written as absolute paths or as paths that start with `~/`. A term
 file contains markdown tables. The first cell of a row names a term, or several terms separated by `/`, `;` or
 `,`. The other cells give the term's rendering in the user's language. Each chunk contains the rows whose terms
-occur in its passages as whole words. The last word of a term also matches its common endings: "jobs" matches
+occur in its passages as whole words. The last word of a term also matches when it has a common ending: "jobs" matches
 "job", and "queries" matches "query". A chunk also contains the text at the top of each file that gives it a
-row. That text runs up to the file's first table or its first heading of level 2 or lower. It can state the
+row. That text runs up to the file's first table or its first heading of level 2 or deeper. It can state a
 rule for using the file's rows, for example that only some of them are approved.
 
 ## Languages
@@ -145,8 +145,8 @@ user's language has a `stopwords.txt`:
   - plain words make up at least two thirds of its words.
 
 Here a word is a run of letters and digits. A plain word consists of letters only, has at least two of them,
-and contains a vowel: a, e, i, o, u or y. A short commit message or heading thus counts as English, while a
-hash or a UUID does not.
+and contains a vowel: a, e, i, o, u or y. So a short commit message or heading that meets these conditions counts as English, while a
+hash or a UUID never does.
 
 The plugin's source code names no language. To add a language, add its folder. Even without a calque list
 or a benchmark, English written by speakers of that language is still checked by the readers.
