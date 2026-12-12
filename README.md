@@ -109,10 +109,21 @@ Everything specific to one of the languages users speak is kept in that language
   English.
 
 Files often contain text in both English and the user's language: for example, a quotation in the
-user's language inside an English document. Only the English text goes to the readers. A language written in
-another alphabet is distinguished from English by its letters. A language written in the Latin alphabet is
-distinguished from English by its function words: a passage counts as English when it contains more
-English function words than function words of the user's language.
+user's language inside an English document. Only the English text goes to the readers. A passage counts as
+English only if most of its letters are Latin letters. This condition distinguishes it from a passage in the
+user's language if that language uses a non-Latin alphabet. The other conditions depend on whether the
+user's language has a `stopwords.txt`:
+
+- If it has one, the passage must contain more English function words than function words of that language.
+- If it has none, or if no language is set, email addresses are removed from the passage first. The passage
+  then counts as English if it contains an English function word. A passage without one counts as English if
+  both of these conditions hold:
+  - at least four of its words are plain words;
+  - plain words make up at least two thirds of its words.
+
+Here a word is a run of letters and digits. A plain word consists of letters only, has at least two of them,
+and contains a vowel: a, e, i, o, u or y. A short commit message or heading thus counts as English, while a
+hash or a UUID does not.
 
 The plugin's source code names no language. To add a language, add its folder. Even without a calque list
 or a benchmark, English written by speakers of that language is still checked by the readers.

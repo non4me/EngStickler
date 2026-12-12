@@ -89,6 +89,40 @@ test("isEnglishProse: English sentences yes; Russian, code and short labels no",
   assert.ok(!isEnglishProse("`const x = foo(bar)` https://example.com/a/b"));
 });
 
+test("isEnglishProse: an email address, a sid, a hex digest and a UUID are not English, with a language or with none", () => {
+  const identifiers = [
+    "vladimir.troyanenko@gmail.com",
+    "s-x3pq7hdk2fwm9ta",
+    "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "123e4567-e89b-12d3-a456-426614174000",
+  ];
+  try {
+    // "ru" has no list of its function words, while "cs" has one, so each language takes its own path.
+    for (const code of [null, "ru", "cs"]) {
+      useLanguage(code);
+      for (const s of identifiers) assert.ok(!isEnglishProse(s), `${code}: "${s}" taken for English`);
+      assert.ok(isEnglishProse("A rule is approved by one of its owners."), `${code}: an English sentence not taken for English`);
+    }
+  } finally {
+    useLanguage(null);
+  }
+});
+
+test("isEnglishProse: short English with no function word is English if the language has no list of its function words", () => {
+  const short = ["README: update install steps", "## Pre-push check removed entirely", "| Commit message | checked separately | two readers |"];
+  try {
+    for (const code of [null, "ru"]) {
+      useLanguage(code);
+      for (const s of short) assert.ok(isEnglishProse(s), `${code}: "${s}" not taken for English`);
+    }
+    // A language with a list keeps its rule: an English passage contains more English function words than its own.
+    useLanguage("de");
+    for (const s of short) assert.ok(!isEnglishProse(s), `de: "${s}" taken for English`);
+  } finally {
+    useLanguage(null);
+  }
+});
+
 test("passages: one changed paragraph of a large Markdown file is the only change", () => {
   const paras = Array.from({ length: 300 }, (_, i) => `Paragraph number ${i} says something plain about the system.`);
   const before = paras.join("\n\n");
@@ -364,7 +398,7 @@ test("gradeReport: a quoted phrase in the same node and part catches the key ite
 });
 
 test("instant: a long sentence is reported, except in an article; code and links are not words", () => {
-  const long = Array.from({ length: 30 }, () => "word").join(" ") + ".";
+  const long = Array.from({ length: 15 }, () => "a word").join(" ") + ".";
   const calques = [];
   assert.equal(instantFindings(long, { calques, sentenceWords: 25, article: false }).filter((f) => f.type === "long").length, 1);
   assert.equal(instantFindings(long, { calques, sentenceWords: 25, article: true }).length, 0);
