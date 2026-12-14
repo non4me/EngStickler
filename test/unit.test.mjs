@@ -480,7 +480,7 @@ test("instant: a long sentence is reported, except in an article; code and links
 
 import { significantDocuments, mentionsIn, importsIn } from "../lib/discover.mjs";
 import { docsConfig } from "../lib/config.mjs";
-import { loadJournal, ensureBaseline, absorbOtherAuthors, unreadDocuments, recordSettled, setCheckpoint, withDepth, openBatch, closeBatch, isAbandoned } from "../lib/journal.mjs";
+import { loadJournal, ensureBaseline, absorbOtherAuthors, unreadDocuments, recordSettled, setCheckpoint, withDepth, likeness, openBatch, closeBatch, isAbandoned } from "../lib/journal.mjs";
 
 // A repository whose commits carry the user's email address, with git's global and system settings isolated from the test.
 function repo() {
@@ -727,6 +727,26 @@ test("openBatch and closeBatch: chunks by group, the passages become known, and 
   assert.equal(after.nextBatch, 2);
   const [fixed] = withDepth([{ path: file, passages: [{ where: "line 1", text: "The guide explains how the check runs." }] }], after.read);
   assert.equal(fixed.passages[0].depth, 1);
+});
+
+test("withDepth: a second fix that is closer to the original than to the first fix still counts as a second fix", () => {
+  const file = "/p/docs/guide.md";
+  const original = "A batch that no session marks as read within limits.batchHours is dropped.";
+  const first = "A batch that no session marks as read within the number of hours that limits.batchHours sets is dropped.";
+  const second = "A batch that no session marks as read within limits.batchHours hours is discarded.";
+  const read = [
+    { path: file, text: original, depth: 0 },
+    { path: file, text: first, depth: 1 },
+  ];
+  // The second fix shares more words with the original than with the first fix.
+  assert.ok(likeness(second, original) > likeness(second, first));
+  const at = (text) => withDepth([{ path: file, passages: [{ where: "line 1", text }] }], read)[0].passages[0].depth;
+  assert.equal(at(second), 2);
+  // A passage that is similar only to the original is its first fix.
+  assert.equal(withDepth([{ path: file, passages: [{ where: "line 1", text: second }] }], [read[0]])[0].passages[0].depth, 1);
+  // A passage in another file, or one that shares too few words, is new text.
+  assert.equal(withDepth([{ path: "/p/other.md", passages: [{ where: "line 1", text: second }] }], read)[0].passages[0].depth, 0);
+  assert.equal(at("The readers read every passage that changed."), 0);
 });
 
 test("passages of kind doc: only the documentation comments in code, the /** */ blocks and the docstrings", () => {
