@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this repository is
 
 EngStickler is a Claude Code plugin for users who talk to their agent in a language other than English. It checks
-the English that the agent writes to files and to commit messages. `README.md` describes the behaviour that users
-see. This file describes how the code produces that behaviour.
+the English that the agent commits: in documents, in documentation comments and in commit messages. `README.md`
+describes the behaviour that users see. This file describes how the code produces that behaviour.
 
 ## Commands
 
@@ -21,57 +21,56 @@ No test calls a model.
 
 ## How a check runs
 
-Every hook in `hooks/hooks.json` runs `scripts/hook.mjs` with the name of its event. A hook never calls a model.
-It finds the English that changed, writes it to chunk files and tells the agent which readers to start. The
-chunk files of one response form a batch. Each
-reader is an instance of the subagent defined in `agents/reader.md`.
+The two hooks in `hooks/hooks.json`, `session-start` and `pre-bash`, run `scripts/hook.mjs` with the name of their
+event. A hook never calls a model.
 
-Each event does one part of the work:
+- `session-start` records as known the text of the project's repository, and of `~/.claude` if it is a repository,
+  the first time EngStickler sees each of them. It also gives the agent the procedure for running the readers and
+  acting on their reports.
+- `pre-bash` runs before every Bash or PowerShell command. It passes the command to `gate` in `lib/gate.mjs`, which
+  acts only on a command that contains `git commit`. When the commit must wait, the hook denies the command, and its
+  reason names the chunk files and the readers to start on each.
 
-- `session-start` records as known the existing text of a project, and of `~/.claude`, the first time a session
-  starts in each of them. It also gives the agent the procedure for starting the readers and acting on their
-  reports.
-- `pre-edit` records as known the text that a file has before the agent first edits it.
-- `post-edit` runs the instant check in `lib/instant.mjs`. It also tells the agent to open a batch, once per
-  response.
-- `pre-bash` records the time at which a command starts. It denies a commit while a batch is open. It also
-  denies a commit whose message the readers have not read.
-- `post-bash` finds the files that the command changed, from `git status` and modification times.
-- `stop` opens a batch if the agent has not opened one. It delays the end of a response at most once.
+Each reader is an instance of the subagent defined in `agents/reader.md`. `hook.mjs` does nothing for any other
+event. A session that started with the `hooks.json` of an earlier version still sends such events.
 
 The central idea is the set of known passages. A passage is a paragraph, a heading, a list item, a table row, a
-code comment or a JSON string. A passage is known when it existed before the agent wrote to the file that
-contains it, or when the readers have read it. Only passages that are not known go to the readers. A passage is
+documentation comment or a JSON string. A documentation comment is a `/** */` block or a docstring in code. A passage is known when it existed before EngStickler first saw its
+repository, or when the readers have read it. Only passages that are not known go to the readers. A passage is
 identified by a hash of its text after its whitespace is collapsed. A known paragraph that moves within its file
 or to another file is therefore not read again.
 
-`lib/pending.mjs` turns the passages that are not known into a batch:
+`gate` decides whether a commit may proceed:
 
-1. `collectPending` gathers these passages from the files that the session touched.
-2. `withDepth` gives each passage the number of successive fixes that led to it. A passage counts as a fix of a
-   passage that the readers saw in the same file when the two are similar enough. Two passages are similar
-   enough when their shared distinct words make up at least half of the distinct words in the two passages
-   combined.
-3. `prepareBatch` records as known, without reading them, the passages whose depth exceeds `limits.rereads`. It
-   writes the other passages to chunk files.
-4. `closeBatches` runs when the agent marks a batch as read, and adds the batch's passages to the known ones.
+1. `commitPlan` in `lib/git.mjs` finds the files that the commit includes.
+2. `ensureBaseline` in `lib/journal.mjs` records as known the text at HEAD and at every branch head, the first time
+   it sees the repository. `absorbOtherAuthors` records as known the passages that authors other than the user
+   committed since the checkpoint. The user is the author whose email address is the value of `user.email` in git.
+3. `unreadDocuments` gathers the passages that are not known from the significant documents. These are the
+   documents that `significantDocuments` in `lib/discover.mjs` finds, as `README.md` describes. The gate adds the documentation comments that are not known
+   from the files that the commit includes, and the passages of the commit message.
+4. `withDepth` gives each passage the number of successive fixes that led to it. A passage counts as a fix of a
+   passage that the readers read in the same file when the two are similar enough. Two passages are similar enough
+   when their shared distinct words make up at least half of the distinct words in the two passages combined.
+   A fix gets a depth one greater than the greatest depth among the passages that it fixes.
+5. The passages whose depth exceeds `limits.rereads` become known without being read. When no other passage
+   remains and the message is not a fix, the commit proceeds and its message is not read.
+6. Otherwise `openBatch` writes the passages to chunk files in three groups: the documents, the documentation
+   comments together with the commit message, and the fixes. Each group has its own number of readers. The commit waits until the agent runs `es.mjs checked`, and
+   `closeBatch` then adds the batch's passages to the known ones.
 
 ## Shared state
 
-All state lives in `~/.claude/engstickler/`, the folder that also contains the user's `config.json`. Several
-sessions can use this folder at the same time. For this reason, `lib/store.mjs` follows two rules for a shared
-file:
+All state lives in `~/.claude/engstickler/`, the folder that also contains the user's `config.json`. Each
+repository has a journal in `projects/<id>.json`, with its open batch, its checkpoint and the last 200 passages
+that the readers have read. The checkpoint is the commit at HEAD when the gate last let a commit proceed. A batch belongs to a repository, so several sessions can use the same journal. For
+this reason, `lib/store.mjs` follows two rules for a shared file:
 
 - It changes the file only after it has created a lock file for it.
 - It writes the new content to a temporary file, and then renames the temporary file to the target file.
 
 When you add a new kind of shared file to `~/.claude/engstickler/`, the code that writes such a file must follow
 both rules.
-
-`writes.json` records which session wrote to each file most recently. Without this record, an edit that one
-session makes while another session's command runs could be attributed to that command's session. In the
-author's clone, `.ai_docs/open-work.md` lists the cases in which this record can still attribute a write to the
-wrong session.
 
 ## Rules the code follows
 
@@ -81,9 +80,11 @@ wrong session.
   A unit test checks the files in `lib/`, `scripts/`, `hooks/` and `agents/`, the manifests and `package.json`.
   The test fails if one of them mentions a language by name, or contains a path or a file name with a language's
   code.
-- **Text that git brings in is not read.** After a checkout, pull or merge, `absorbHead` records each changed
-  file's text at HEAD as known. The regular expression `IMPORTS_TEXT` in `hook.mjs` matches every git command
-  treated this way.
+- **Text that git brings in is not read.** The baseline covers every branch head, so a checkout brings in no text
+  for the readers.
+  `absorbOtherAuthors` covers the commits of other authors that a pull or a merge brings in.
+- **A path in a command for the agent is quoted for the agent's shell.** `markReadLines` and `commandLines` in
+  `lib/journal.mjs` quote it. A command for the agent never names es.mjs by a relative path.
 - **A push is never held back.** Only a commit waits for the readers.
 
 ## Tests
@@ -103,8 +104,8 @@ changing a test.
 - When the plugin is installed from this clone's folder, the current session's hooks run the code in this
   working copy. A change to `scripts/` or `lib/` takes effect at the next tool call. A syntax error in either
   folder stops every check until it is fixed.
-- When the plugin is enabled, it also checks this repository. Its readers read the Markdown files and the code
-  comments that the agent writes here.
+- When the plugin is enabled, it also checks this repository. Its readers read the significant documents and the
+  documentation comments that the agent commits here.
 - A reader reads the project's `CLAUDE.md` and `README.md` to learn what the project is. Keep both files
   accurate.
 - Most work is committed directly to `main`.

@@ -1,73 +1,99 @@
 # EngStickler
 
 A Claude Code plugin for people who talk to their agent in their own language and keep their technical
-documentation in English. EngStickler checks the English that the agent writes to files and to commit messages.
-The text must be correct technical English, and it must say exactly what the user meant.
+documentation in English. EngStickler checks the English that the agent commits: in documents, in documentation
+comments and in commit messages. The text must be correct technical English, and it must say exactly what the user
+meant.
 
 "Eng" stands for both English and engineering: the plugin covers technical writing only. EngStickler checks
-specifications, design documents, guides, READMEs, agent instructions, code comments and commit messages.
+specifications, design documents, guides, READMEs, agent instructions, documentation comments and commit messages.
 
 ## How it works
 
-EngStickler checks English only when the agent writes it to a file in scope, inside or outside a repository,
-or in a commit message. The readers never read a draft, and a text that they have read is never sent to them
-again. Nothing is read when the agent only reads. The aim is that incorrect English is never saved, so that
-nothing needs checking later.
+EngStickler checks English when the agent commits. A commit waits until the readers have read the English that
+changed since the last check, and the agent has fixed what they found. A push never waits. The readers never read a
+draft, and a text that they have read is never sent to them again. The aim is that incorrect English never enters
+the history of a repository.
 
 - **Readers.** Reader agents read the English the way a careful native reader would. Each translates it
   into the user's language for meaning, not word for word, without seeing what the writing agent
   intended. Each reports every phrase that can be read two ways, and every phrase a native writer of technical
-  English would not use. The reader runs on Sonnet at medium effort. Two readers run in parallel on each chunk,
-  and the configuration key `limits.readers` sets their number. On EngStickler's benchmark of 75 known errors, two readers in parallel catch
-  92% of the errors, and one reader catches 84%.
+  English would not use. The reader runs on Sonnet at medium effort. On EngStickler's benchmark of 75 known errors,
+  two readers in parallel catch 92% of the errors, and one reader catches 84%.
 - **The meaning check.** The writing agent compares each translation with the meaning it intended, and
   rewrites the English where the two differ. The user is never asked to judge a translation.
-- **When the checks run.**
+- **What is read when the agent commits.**
 
-  | Check | Checked by | When |
+  | Text | Readers | Key that sets their number |
   |---|---|---|
-  | Instant | a script: known calques and over-long sentences | after every edit |
-  | Batch | the readers, in parallel, in the background | in a response in which the agent wrote English to a file. They start before the last message, or at the end of the response. |
-  | Commit message | the readers, in parallel | before a commit. A commit is also held back until every batch of the session is marked as read. English written earlier in the same response first forms a batch of its own. |
+  | the passages of the project's significant documents that no reader has read, whether or not the commit includes the documents | 2, in parallel | `limits.readers` |
+  | the documentation comments in the files that the commit includes: `/** */` blocks and docstrings | 1 | `limits.otherReaders` |
+  | the commit message, when the readers read other text for the same commit | 1 | `limits.otherReaders` |
+  | the sentences that the agent fixed after the readers' findings | 1 | `limits.rereadReaders` |
 
-  A push is never held back.
+  In the repository at `~/.claude`, one reader reads the documents, not two. A script, the instant check, also
+  checks all these passages immediately for the calques in the calque list of the user's language and for sentences
+  longer than `limits.sentenceWords` words.
 - **Learning from errors.** Every error the writing agent confirms goes into an error log. At the start of each session, the
   writing agent is warned about the errors it has made most often.
 
-EngStickler's hooks in Claude Code never call a model themselves. A hook finds the English text that changed
-and writes it to chunk files, small files that contain the changed passages for the readers. The chunks of one
-response form a batch. A chunk also contains the rows of the user's term tables for the terms that occur in it.
-So the readers never read a term file.
+### Significant documents
 
-The first time the agent writes English in a response, the hook after the edit or after the command says so,
-once. Before its last message in that response, the agent runs the command `open`, which opens the batch and
-names its chunk files. The agent starts the readers in the background and then writes the message. So the user
-does not wait for the readers, and the message stays the last thing on the screen. A report that a reader sends
-while the user has not yet answered is acted on after the user answers.
+EngStickler finds the significant documents of a project in the project's own files, so no project needs a list of
+them. EngStickler builds the list again each time the agent commits, from three sources:
 
-If the agent has not opened the batch, the hook at the end of the response opens it. The hook then delays the
-end of the response once and names the chunk files. When the readers report, the agent fixes what they found and marks
-the batch as read.
+1. the files that git tracks, or would track, and that match the globs in `docs.include`. By default, these are
+   the Markdown files and the JSON files under `specs/`;
+2. the instruction files that Claude Code reads, such as `CLAUDE.md`, `AGENTS.md` and the skills and subagents in
+   `.claude/`, and the files that they import with `@path`;
+3. the Markdown files of the project that an instruction file mentions by a relative path. Here the instruction
+   files also include the user's own files in `~/.claude` and those of the installed plugins.
 
-The agent starts the readers only on the chunk files that EngStickler names, never on its own initiative. So it never starts
-them on a draft, on a text it only reads, or on a text it is about to show the user.
+A file that matches `docs.exclude` is never a significant document. Neither is a file outside the project, even
+one that a symbolic link inside the project points to. A document whose size, modification time and text have not
+changed since its last check is not read again. The command `registry` lists the significant documents, where each
+was found and when it was last checked.
 
-A sentence the agent fixed in response to the readers' findings is read once more. A further fix of that sentence is
-recorded as read without another reading, so that fixes do not send the text to the readers again and again.
+### A commit that waits
 
-The hooks watch only what the writing agent touches: the files it edits, and the files changed by a
-command it runs. The text that already exists in a project is recorded once, the first time a session starts
-there. The text the readers have read is recorded too. Only passages that are not yet recorded go to the
-readers. So when a script rewrites a whole file but changes one paragraph, only that paragraph goes to the
-readers.
+When a commit waits, the hook that runs before the git command names the chunk files and the readers to start for
+each chunk file. A chunk file is a small file that contains the passages for the readers. The chunk files that one
+check writes form a batch. Each chunk file also contains the rows of the user's term tables for the terms in its
+passages. The readers therefore never read a term file.
 
-A git command such as a checkout, a pull or a merge brings in text that the agent did not write. When such a
-command changes a file, only the text that the file has at HEAD is recorded as known. The rest of the file is read as
-usual, including the English text that a script run on the same command line writes.
+The agent runs the readers and waits for their reports. It compares their translations with what it meant, fixes
+the English and stages the fixes. It then marks the batch as read with the command that the hook gives, and runs
+the commit again. One reader reads each sentence that the agent fixed, in a second, smaller round. A further fix
+of such a sentence is accepted without another reading. The command that marks the batch as read must be a
+separate command. The hook checks a whole command before it runs, so a command that also contains the commit still
+waits.
 
-When two sessions run at the same time, each session records the writes that it makes. A command that one session runs
-never claims a write that the other session made while the command ran. An edit made with the Edit or Write
-tool is an example of such a write.
+The agent starts the readers only on the chunk files that EngStickler names, never on its own initiative. A
+subagent cannot start the readers, so it leaves a commit that waits to the main agent.
+
+A batch belongs to the repository, not to a session. While a batch opened by one session is open, a commit that
+another session makes in the same repository waits. A batch that no session marks as read within `limits.batchHours` hours
+after it was opened is discarded. Its passages are then read the next time the agent commits.
+
+EngStickler's hooks never call a model. The hook that runs before a shell command acts only on a command that
+contains `git commit`. The hook that runs at the start of a session gives the agent the procedure for running the readers, and the warnings
+from the error log.
+
+### What counts as read
+
+A passage is a paragraph, a heading, a list item, a table row, a documentation comment or a JSON string. A passage
+is known when it existed before EngStickler first saw its repository, or when the readers have read it. Only
+passages that are not known go to the readers. A known paragraph that moves within its file or to another file is
+not read again.
+
+- The first time EngStickler sees a repository, the text at HEAD and at the head of every branch becomes known.
+  A switch to another branch therefore sends nothing to the readers.
+- Each time the agent commits, the passages that other authors added in their commits since the last check become known. Other
+  authors are those whose email address differs from the user's `user.email` in git. Text that the user committed
+  without the agent is read the next time the agent commits.
+- While a merge is not yet committed, the passages that other authors wrote in the merged commits also become known.
+- In a repository with no commits, the documents are read at its first commit. When they contain more than
+  `limits.baselineWords` words, they become known instead.
 
 ## Status
 
@@ -106,14 +132,17 @@ The plugin needs Node.js 22 or later and git.
 The configuration file is `~/.claude/engstickler/config.json`. It must name the user's language by its
 code, for example `{"language": "ru"}`. Until it does, EngStickler checks nothing. Every other key is
 optional, and the defaults are in `lib/config.mjs`. A list that the configuration file sets replaces the
-default list as a whole. A user who sets `project.exclude`, for example, must repeat in it every default pattern
+default list as a whole. A user who sets `docs.exclude`, for example, must repeat in it every default pattern
 that should still apply. The same applies to any pattern that a later release adds to the defaults.
 
-The key `skipDirs` lists folders whose files EngStickler never checks. Each entry is an absolute path, or a
-path that starts with `~/`, which stands for the user's home folder. For example,
-`{"skipDirs": ["~/AppData/Local/Temp/claude"]}` excludes the scratch scripts that agents write in a
-temporary folder. The patterns in `project.exclude` and `user.exclude` cannot exclude such files. Those
-patterns are relative to a project or to `~/.claude`, and these files lie outside both.
+The key `docs.include` lists the globs of the significant documents, relative to the root of a repository. The key
+`docs.exclude` lists the globs of the files that are never significant documents. The key `docs.articles` lists the
+globs of the documents written as articles, whose long sentences the instant check does not report.
+
+The key `projects` gives settings for individual repositories, keyed by the path of the repository's root. A path may
+start with `~/`, which stands for the user's home folder. In these settings, `docs.include` replaces the general
+`docs.include` list, and `docs.exclude` adds to the general `docs.exclude` list. For example, `{"projects": {"~/.claude": {"docs": {"exclude":
+["projects/*/memory/**"]}}}}` leaves the agent's memory files in `~/.claude` out of the check.
 
 The key `terms` lists the user's term files, written as absolute paths or as paths that start with `~/`. A term
 file contains markdown tables. The first cell of a row names a term, or several terms separated by `/`, `;` or
@@ -161,14 +190,16 @@ or a benchmark, English written by speakers of that language is still checked by
 
 `node scripts/es.mjs <command>`:
 
-- `open <session>` opens a batch of the English text that the agent has written in the current response and
-  that is not yet in a batch. It names the batch's chunk files and how many readers to start on each;
-- `checked <session> [batch]...` records that the readers have read the given batches, or every open batch of
-  the session when no batch is given;
-- `checked-commit <session>` records that a commit message has been read;
+- `checked [root] [batch]` records that the readers have read the open batch of a repository. Without a root,
+  the repository is the one that contains the current folder. With a batch number, the batch is marked only if it
+  has that number;
+- `pending [root]` lists the open batch and the passages of the significant documents that no reader has read;
+- `check <path>...` opens a batch with all the English of the named files, whether or not the readers have read
+  it. It is meant for a check that the user asks for;
+- `baseline [root]` records the text of a repository as known, unless this has been done already;
+- `registry [root]` lists the significant documents, where each was found and when it was last checked;
 - `log` appends confirmed errors, read from standard input, to the error log;
 - `warnings` prints the warnings given to the writing agent at the start of a session;
-- `pending` lists what the readers have not read yet;
 - `bench-grade <report>…` grades readers' reports against a benchmark of 75 known errors.
 
 ## Tests

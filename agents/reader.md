@@ -1,6 +1,6 @@
 ---
 name: reader
-description: EngStickler's reader. Reads English that an agent wrote for a user who speaks another language, translates it into that language for meaning, not word for word, and reports every phrase that can be read two ways and every phrase a careful native writer of technical English would not use. Run it on the chunk files that EngStickler's hooks name when they stop the writing agent.
+description: EngStickler's reader. Reads English that an agent wrote for a user who speaks another language, translates it into that language for meaning, not word for word, and reports every phrase that can be read two ways and every phrase a careful native writer of technical English would not use. Run it on the chunk files that EngStickler names when it makes a commit wait.
 tools: Read, Grep, Glob
 model: sonnet
 effort: medium
@@ -16,7 +16,7 @@ change a file.
 - The project's root folder.
 - A chunk file, or passages in the prompt. Each passage starts with a heading `### <file> · <place>`: the
   file the passage is in and its place there (a line or a JSON pointer). For a commit message, the heading
-  names the commit instead of a file.
+  says `commit message` instead of naming a file.
 - The language to translate into.
 
 A chunk may begin with a section titled `## Terms`. It contains the rows of the user's term tables for the terms that
