@@ -251,7 +251,7 @@ import { appendErrors, warnings } from "../lib/log.mjs";
 import { writeChunks, readerLines, closeBatches, headTexts } from "../lib/pending.mjs";
 import { spawnSync } from "node:child_process";
 import { termsSection } from "../lib/terms.mjs";
-import { isCommit, commitMessage } from "../lib/git.mjs";
+import { isCommit, commitMessage, commitFiles } from "../lib/git.mjs";
 
 test("store: known passages, roots, unread files, sessions and checked marks round-trip; slashes do not matter", () => {
   const env = { ENGSTICKLER_HOME: tmp() };
@@ -777,4 +777,46 @@ test("openBatch and closeBatch: chunks by group, the passages become known, and 
   assert.equal(after.nextBatch, 2);
   const [fixed] = withDepth([{ path: file, passages: [{ where: "line 1", text: "The guide explains how the check runs." }] }], after.read);
   assert.equal(fixed.passages[0].depth, 1);
+});
+
+test("passages of kind doc: only the documentation comments in code, the /** */ blocks and the docstrings", () => {
+  const code = [
+    "// A line comment that explains how the loop below works in some detail.",
+    "/* A plain block comment that explains a workaround for the old parser. */",
+    "/**",
+    " * Returns the number of passages that the readers have not read yet.",
+    " */",
+    "def f():",
+    '    """Reads the file and returns the passages that it contains."""',
+    "# A hash comment that says why the value below is a constant.",
+  ].join("\n");
+  assert.deepEqual(
+    passages(code, "doc").map((p) => p.text),
+    ["Returns the number of passages that the readers have not read yet.", "Reads the file and returns the passages that it contains."],
+  );
+  assert.equal(passages(code, "code").length, 5);
+  assert.ok(passages(code, "code").every((p) => Object.keys(p).join() === "where,text"));
+});
+
+test("commitFiles: staged files, an earlier git add, -a, and the paths that the commit names", () => {
+  const { root, git, commit } = repo();
+  put(root, "a.md", "one");
+  put(root, "b.md", "one");
+  put(root, "src/c.js", "one");
+  git("add", "-A");
+  commit("Start");
+  put(root, "a.md", "two");
+  put(root, "b.md", "two");
+  put(root, "src/c.js", "two");
+  put(root, "src/new.js", "new");
+  assert.equal(commitFiles("git status", root), null);
+  assert.deepEqual(commitFiles("git commit -m 'Nothing staged'", root), []);
+  git("add", "a.md");
+  assert.deepEqual(commitFiles('git commit -m "Staged only"', root), ["a.md"]);
+  assert.deepEqual(commitFiles("git add src && git commit -F msg.txt", root), ["a.md", "src/c.js", "src/new.js"]);
+  assert.deepEqual(commitFiles("git add -u && git commit -m x", root), ["a.md", "b.md", "src/c.js"]);
+  assert.deepEqual(commitFiles('git commit -am "All tracked"', root), ["a.md", "b.md", "src/c.js"]);
+  assert.deepEqual(commitFiles("git commit -m 'Named' -- b.md", root), ["a.md", "b.md"]);
+  assert.deepEqual(commitFiles("cd src && git commit -m x c.js", root), ["a.md", "src/c.js"]);
+  assert.deepEqual(commitFiles("git commit -F - <<'EOF'\nA message that names b.md\nEOF", root), ["a.md"]);
 });
