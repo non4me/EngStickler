@@ -221,7 +221,7 @@ import { appendErrors, warnings } from "../lib/log.mjs";
 import { writeChunks, readerLines, shellPath, markReadLines } from "../lib/journal.mjs";
 import { spawnSync } from "node:child_process";
 import { termsSection } from "../lib/terms.mjs";
-import { isCommit, commitMessage, commitFiles, blobs } from "../lib/git.mjs";
+import { isCommit, commitMessage, commitFiles, commitPlan, blobs } from "../lib/git.mjs";
 
 test("store: known passages round-trip, and whitespace does not change a passage's key", () => {
   const env = { ENGSTICKLER_HOME: tmp() };
@@ -807,6 +807,29 @@ test("passages of kind doc: only the documentation comments in code, the /** */ 
   );
   assert.equal(passages(code, "code").length, 5);
   assert.ok(passages(code, "code").every((p) => Object.keys(p).join() === "where,text"));
+});
+
+test("commitPlan: a folder written as the shell writes it: ~ for the home folder, /d/ for a drive in Git Bash, and cd after cd", () => {
+  const { root, git, commit } = repo();
+  put(root, "a.md", "one");
+  git("add", "-A");
+  commit("Start");
+  const real = fs.realpathSync(root);
+  const at = (cmd) => commitPlan(cmd, os.tmpdir())?.root;
+  const home = process.env.HOME;
+  process.env.HOME = path.dirname(real);
+  try {
+    assert.equal(at(`git -C ~/${path.basename(real)} commit -m x`), real);
+    assert.equal(at(`cd ~ && cd ${path.basename(real)} && git commit -m x`), real);
+  } finally {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  }
+  if (process.platform === "win32") {
+    const msys = real.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, "/");
+    assert.equal(at(`cd ${msys} && git commit -m x`), real);
+    assert.equal(at(`git -C ${msys} commit -m x`), real);
+  }
 });
 
 test("commitFiles: staged files, an earlier git add, -a, and the paths that the commit names", () => {
