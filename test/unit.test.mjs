@@ -632,6 +632,23 @@ test("significantDocuments: tracked documents, instruction files that git ignore
   assert.ok(![...significantDocuments(root, own, env).keys()].some((rel) => rel.startsWith("notes/")));
 });
 
+test("significantDocuments: a symbolic link to a file outside the project is left out; one to a file inside it stays", (t) => {
+  const { root, git } = repo();
+  const env = stateEnv();
+  const secret = path.join(tmp(), "secret.md");
+  fs.writeFileSync(secret, "A private file elsewhere on the machine.");
+  put(root, "README.md", "The project.");
+  try {
+    fs.symlinkSync(secret, path.join(root, "leak.md"), "file");
+    fs.symlinkSync(path.join(root, "README.md"), path.join(root, "AGENTS.md"), "file");
+  } catch {
+    return t.skip("this system does not let the test create symbolic links");
+  }
+  put(root, "CLAUDE.md", "See [the notes](leak.md) and @leak.md");
+  git("add", "-A");
+  assert.deepEqual([...significantDocuments(root, DEFAULTS, env).keys()].sort(), ["AGENTS.md", "CLAUDE.md", "README.md"]);
+});
+
 test("significantDocuments: a changed instruction file is read again for its mentions, an unchanged one comes from the cache", () => {
   const { root } = repo();
   const env = stateEnv();
