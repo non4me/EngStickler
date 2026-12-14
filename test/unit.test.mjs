@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { globToRegExp, walk } from "../lib/glob.mjs";
-import { DEFAULTS, classify } from "../lib/config.mjs";
+import { DEFAULTS } from "../lib/config.mjs";
 import { isEnglishProse, passages, changedPassages, useLanguage } from "../lib/extract.mjs";
 import { loadCalques, instantFindings } from "../lib/instant.mjs";
 
@@ -41,51 +41,21 @@ test("walk: finds what the globs name, prunes excluded and unreachable folders",
   assert.deepEqual(mem, ["projects/p/memory/m.md"]);
 });
 
-test("classify: kind, article, and what is out of scope; an instruction file is classified as any other file", () => {
-  const home = tmp();
-  const env = { ENGSTICKLER_USER_HOME: home };
-  const proj = tmp();
-  const at = (rel) => classify(path.join(proj, rel), DEFAULTS, { root: proj, env });
-  assert.equal(at("specs/x.json").kind, "json");
-  assert.deepEqual(Object.keys(at("CLAUDE.md")).sort(), ["article", "kind", "rel", "root"]);
-  assert.equal(at("CLAUDE.md").kind, "markdown");
-  assert.equal(at("_promo/articles/a.md").article, true);
-  assert.equal(at("src/x.png"), null);
-  assert.equal(at("node_modules/p/README.md"), null);
-  assert.equal(at("package.json"), null);
-  const skill = path.join(home, ".claude", "skills", "s", "SKILL.md");
-  assert.equal(classify(skill, DEFAULTS, { env }).kind, "markdown");
-  assert.equal(classify(path.join(home, ".claude", ".ai_docs", "n.md"), DEFAULTS, { env }).kind, "markdown");
-  assert.equal(classify(path.join(home, ".claude", "plugins", "p", "README.md"), DEFAULTS, { env }), null);
-});
-
-test("classify: the reports that the superpowers skill's subagents write are out of scope, at any depth", () => {
-  const proj = tmp();
-  const env = { ENGSTICKLER_USER_HOME: tmp() };
-  const at = (rel) => classify(path.join(proj, rel), DEFAULTS, { root: proj, env });
-  assert.equal(at(".superpowers/sdd/plan-2026-12-13/task-4-report.md"), null);
-  assert.equal(at("packages/app/.superpowers/sdd/plan-1/task-4-review.md"), null);
+test("docs globs: reports of the superpowers skill's subagents, node_modules and fixtures are left out at any depth", () => {
+  const root = tmp();
+  spawnSync("git", ["-C", root, "init", "-q"]);
+  for (const rel of [
+    ".superpowers/sdd/plan-2026-12-13/task-4-report.md",
+    "packages/app/.superpowers/sdd/plan-1/task-4-review.md",
+    "node_modules/p/README.md",
+    "test/fixtures/env/CLAUDE.md",
+    "docs/superpowers/guide.md",
+    "_promo/articles/a.md",
+  ])
+    put(root, rel, "Some English text for the test.");
+  const env = { ENGSTICKLER_HOME: tmp(), ENGSTICKLER_USER_HOME: tmp() };
   // A folder named superpowers, without the leading dot, stays in scope.
-  assert.equal(at("docs/superpowers/guide.md").kind, "markdown");
-});
-
-test("classify: a file in a folder that skipDirs names is out of scope, wherever its root is", () => {
-  const home = tmp();
-  const env = { ENGSTICKLER_USER_HOME: home };
-  // A scratch script outside any git work tree: its root is its own folder, so no glob can exclude it.
-  const scratch = path.join(home, "AppData", "Local", "Temp", "claude", "id", "session", "scratchpad", "fix.mjs");
-  assert.equal(classify(scratch, DEFAULTS, { env }).kind, "code");
-  const cfg = { ...DEFAULTS, skipDirs: ["~/AppData/Local/Temp/claude"] };
-  assert.equal(classify(scratch, cfg, { env }), null);
-  assert.equal(classify(scratch, cfg, { env, root: path.dirname(scratch) }), null);
-  // Two skipped folders: one given as an absolute path inside a project, and one given with ~/ inside ~/.claude.
-  // A folder whose name merely starts with the same characters as a skipped folder's name stays in scope.
-  const proj = tmp();
-  const abs = { ...DEFAULTS, skipDirs: [path.join(proj, "notes"), "~/.claude/skills/old"] };
-  assert.equal(classify(path.join(proj, "notes", "a.md"), abs, { root: proj, env }), null);
-  assert.equal(classify(path.join(proj, "notes-old", "a.md"), abs, { root: proj, env }).kind, "markdown");
-  assert.equal(classify(path.join(home, ".claude", "skills", "old", "SKILL.md"), abs, { env }), null);
-  assert.equal(classify(path.join(home, ".claude", "skills", "new", "SKILL.md"), abs, { env }).kind, "markdown");
+  assert.deepEqual([...significantDocuments(root, DEFAULTS, env).keys()].sort(), ["_promo/articles/a.md", "docs/superpowers/guide.md"]);
 });
 
 // Task 3: English passages
@@ -246,50 +216,19 @@ test("languages: nothing outside languages/ names a language or a language's fil
 
 // Task 4: the store, and Task 5: the log
 
-import { getSession, saveSession, newSession, markChecked, isChecked, messageKey, knownPassages, addKnown, passageKey, isSetUp, markSetUp, unreadFiles, markUnread, clearUnread, claimWrites, fileWrites } from "../lib/store.mjs";
+import { knownPassages, addKnown, passageKey } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
-import { writeChunks, readerLines, closeBatches, headTexts } from "../lib/pending.mjs";
+import { writeChunks, readerLines } from "../lib/journal.mjs";
 import { spawnSync } from "node:child_process";
 import { termsSection } from "../lib/terms.mjs";
-import { isCommit, commitMessage, commitFiles } from "../lib/git.mjs";
+import { isCommit, commitMessage, commitFiles, blobs } from "../lib/git.mjs";
 
-test("store: known passages, roots, unread files, sessions and checked marks round-trip; slashes do not matter", () => {
+test("store: known passages round-trip, and whitespace does not change a passage's key", () => {
   const env = { ENGSTICKLER_HOME: tmp() };
   assert.equal(passageKey("A  rule\nis approved."), passageKey("A rule is approved."));
   addKnown([passageKey("One known passage.")], env);
   addKnown([passageKey("One known passage."), passageKey("Another one.")], env);
   assert.equal(knownPassages(env).size, 2);
-  assert.equal(isSetUp("C:\\proj", env), false);
-  markSetUp("C:\\proj", env);
-  assert.equal(isSetUp("c:/proj", env), true);
-  markUnread(["C:\\proj\\docs\\a.md"], "s1", env);
-  assert.equal(Object.values(unreadFiles(env))[0].session, "s1");
-  clearUnread(["c:/proj/docs/a.md"], env);
-  assert.deepEqual(unreadFiles(env), {});
-  const s = newSession();
-  s.touched.push("x");
-  saveSession("id1", s, env);
-  assert.deepEqual(getSession("id1", env).touched, ["x"]);
-  assert.equal(isChecked("commit", messageKey("A  message\nhere"), env), false);
-  markChecked("commit", messageKey("A message here"), env);
-  assert.equal(isChecked("commit", messageKey("A  message\nhere"), env), true);
-});
-
-test("store: the first session to claim a write keeps it, a later write is claimed anew, and writes older than a day are dropped", () => {
-  const env = { ENGSTICKLER_HOME: tmp() };
-  const now = Date.now();
-  const day = 24 * 3600 * 1000;
-  // Each call to claimWrites returns the files that the session claimed, and only those.
-  assert.deepEqual(claimWrites([{ path: "C:\\p\\a.md", mtimeMs: now }], "A", env), [{ path: "C:\\p\\a.md", mtimeMs: now }]);
-  assert.deepEqual(claimWrites([{ path: "c:/p/a.md", mtimeMs: now }], "B", env), []);
-  assert.deepEqual(Object.values(fileWrites(env)), [{ session: "A", mtimeMs: now }]);
-  assert.deepEqual(claimWrites([{ path: "c:/p/a.md", mtimeMs: now + 1 }], "B", env), [{ path: "c:/p/a.md", mtimeMs: now + 1 }]);
-  assert.deepEqual(Object.values(fileWrites(env)), [{ session: "B", mtimeMs: now + 1 }]);
-  claimWrites([{ path: "/p/old.md", mtimeMs: now - 2 * day }], "A", env);
-  claimWrites([{ path: "/p/b.md", mtimeMs: now }], "A", env);
-  assert.deepEqual(Object.values(fileWrites(env)).map((w) => w.mtimeMs).sort(), [now, now + 1]);
-  // Of several files, a session gets back only those whose writes it claimed.
-  assert.deepEqual(claimWrites([{ path: "/p/b.md", mtimeMs: now }, { path: "/p/c.md", mtimeMs: now }], "B", env), [{ path: "/p/c.md", mtimeMs: now }]);
 });
 
 test("log: the most frequent phrase comes first in the writer's warnings", () => {
@@ -403,16 +342,23 @@ test("writeChunks: a chunk starts with the rows of the terms its passages use", 
   assert.doesNotMatch(text, /rendering of reader/);
 });
 
-test("readerLines: the number of readers to run in parallel on each chunk", () => {
+test("readerLines: each group names its number of readers; the line on what to give each reader comes once", () => {
   const chunks = [{ file: "/s/chunk-1.md", words: 12 }];
-  const opts = { root: "/p", language: "Russian" };
-  assert.match(readerLines({ chunks }, { ...opts, readers: 2 })[0], /^Run 2 engstickler:reader agents in parallel on each of:\n- \/s\/chunk-1\.md \(12 words\)$/);
-  assert.match(readerLines({ chunks }, { ...opts, readers: 1 })[0], /^Run engstickler:reader on each of:/);
-  assert.match(readerLines({ chunks }, { ...opts, readers: 0 })[0], /^Run engstickler:reader on each of:/);
-  assert.doesNotMatch(readerLines({ chunks }, { ...opts, readers: 2 }).join("\n"), /thorough|fast/i);
+  const lines = readerLines(
+    [
+      { name: "documents", readers: 2, chunks },
+      { name: "other", readers: 1, chunks: [{ file: "/s/other-1.md", words: 5 }] },
+      { name: "fixes", readers: 0, chunks: [] },
+    ],
+    { root: "/p", language: "Russian" },
+  );
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^Run 2 engstickler:reader agents in parallel on each of:\n- \/s\/chunk-1\.md \(12 words\)$/);
+  assert.match(lines[1], /^Run one engstickler:reader on each of:\n- \/s\/other-1\.md \(5 words\)$/);
+  assert.match(lines[2], /the project root \/p, the chunk file's path, and the language to translate into \(Russian\)/);
 });
 
-test("headTexts: the committed text of tracked files, two in one call; nothing for a file with no version at HEAD", () => {
+test("blobs: the committed text of tracked files, two in one call; nothing for a path with no version at HEAD", () => {
   const repo = tmp();
   const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { encoding: "utf8" });
   git("init", "-q");
@@ -425,26 +371,9 @@ test("headTexts: the committed text of tracked files, two in one call; nothing f
   git("commit", "-q", "-m", "Two files");
   put(repo, "plain.md", "The working tree has changed since the commit.\n");
   put(repo, "docs/new.md", "A file that git does not track.\n");
-  const outside = path.join(tmp(), "notes.md");
-  put(path.dirname(outside), "notes.md", "A file outside any repository.\n");
-  const texts = headTexts([path.join(repo, "docs", "wide.md"), path.join(repo, "plain.md"), path.join(repo, "docs", "new.md"), outside, path.join(repo, "gone.md"), path.join(repo, "no", "dir.md")]);
+  const texts = blobs(repo, ["HEAD:docs/wide.md", "HEAD:plain.md", "HEAD:docs/new.md", "HEAD:gone.md"]);
   assert.deepEqual([...texts.values()], [wide, plain]);
-  assert.equal(texts.get(path.join(repo, "plain.md")), plain);
-});
-
-test("closeBatches: a batch opened when chunks were still split into fast and thorough ones closes by its passages", () => {
-  const env = { ENGSTICKLER_HOME: tmp() };
-  const dir = path.join(env.ENGSTICKLER_HOME, "sessions", "old", "chunks", "b1");
-  put(dir, "fast-1.md");
-  put(dir, "thorough-1.md");
-  const p = { path: "/p/docs/a.md", key: passageKey("A passage read before the change."), text: "A passage read before the change.", depth: 0 };
-  saveSession("old", { ...newSession(), nextBatch: 2, batches: { 1: { dir, passages: [p] } } }, env);
-  markUnread([p.path], "old", env);
-  assert.equal(closeBatches("old", [], env), 1);
-  assert.equal(fs.existsSync(dir), false);
-  assert.ok(knownPassages(env).has(p.key));
-  assert.deepEqual(unreadFiles(env), {});
-  assert.deepEqual(getSession("old", env).batches, {});
+  assert.equal(texts.get("HEAD:plain.md"), plain);
 });
 
 // Task 6: git commands
@@ -512,12 +441,13 @@ test("reader: one kind of reader, on Sonnet at medium effort", () => {
   assert.deepEqual(fs.readdirSync(new URL("../agents/", import.meta.url)), ["reader.md"]);
 });
 
-test("manifest and hooks: the plugin is engstickler and every hook calls the one script", () => {
+test("manifest and hooks: the plugin is engstickler, and its two hooks, at the session start and before a shell command, call the one script", () => {
   assert.equal(JSON.parse(repoFile(".claude-plugin/plugin.json")).name, "engstickler");
   assert.equal(JSON.parse(repoFile(".claude-plugin/marketplace.json")).plugins[0].name, "engstickler");
   const hooks = JSON.parse(repoFile("hooks/hooks.json")).hooks;
-  assert.deepEqual(Object.keys(hooks).sort(), ["PostToolUse", "PreToolUse", "SessionStart", "Stop"]);
-  for (const groups of Object.values(hooks)) for (const g of groups) for (const h of g.hooks) assert.match(h.command, /scripts\/hook\.mjs" (session-start|pre-edit|post-edit|stop|pre-bash|post-bash)$/);
+  assert.deepEqual(Object.keys(hooks).sort(), ["PreToolUse", "SessionStart"]);
+  assert.deepEqual(hooks.PreToolUse.map((g) => g.matcher), ["Bash|PowerShell"]);
+  for (const groups of Object.values(hooks)) for (const g of groups) for (const h of g.hooks) assert.match(h.command, /scripts\/hook\.mjs" (session-start|pre-bash)$/);
 });
 
 test("gradeReport: a quoted phrase in the same node and part catches the key items it is in", () => {
@@ -753,6 +683,26 @@ test("absorbOtherAuthors: what other authors committed since the checkpoint beco
   assert.ok(!known.has(passageKey("The user committed this without the agent.")));
   setCheckpoint(root, env);
   assert.equal(absorbOtherAuthors(root, DEFAULTS, env), 0);
+});
+
+test("absorbOtherAuthors: while a merge waits for its commit, what other authors wrote in the merged commits becomes known", () => {
+  const { root, git, commit } = repo();
+  const env = stateEnv();
+  put(root, "docs/guide.md", "The first paragraph.\n");
+  git("add", "-A");
+  commit("Start");
+  ensureBaseline(root, DEFAULTS, env);
+  git("checkout", "-q", "-b", "theirs");
+  put(root, "docs/guide.md", "The first paragraph.\n\nA teammate wrote this on another branch.\n");
+  git("add", "-A");
+  commit("Teammate", "mate@example.com");
+  git("checkout", "-q", "main");
+  put(root, "notes.md", "A note of the user's own.\n");
+  git("add", "-A");
+  commit("Mine");
+  git("merge", "--no-commit", "--no-ff", "-q", "theirs");
+  absorbOtherAuthors(root, DEFAULTS, env);
+  assert.ok(knownPassages(env).has(passageKey("A teammate wrote this on another branch.")));
 });
 
 test("openBatch and closeBatch: chunks by group, the passages become known, and a fix of one of them has depth 1", () => {
