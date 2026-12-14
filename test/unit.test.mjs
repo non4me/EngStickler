@@ -218,7 +218,7 @@ test("languages: nothing outside languages/ names a language or a language's fil
 
 import { knownPassages, addKnown, passageKey } from "../lib/store.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
-import { writeChunks, readerLines } from "../lib/journal.mjs";
+import { writeChunks, readerLines, shellPath, markReadLines } from "../lib/journal.mjs";
 import { spawnSync } from "node:child_process";
 import { termsSection } from "../lib/terms.mjs";
 import { isCommit, commitMessage, commitFiles, blobs } from "../lib/git.mjs";
@@ -356,6 +356,23 @@ test("readerLines: each group names its number of readers; the line on what to g
   assert.match(lines[0], /^Run 2 engstickler:reader agents in parallel on each of:\n- \/s\/chunk-1\.md \(12 words\)$/);
   assert.match(lines[1], /^Run one engstickler:reader on each of:\n- \/s\/other-1\.md \(5 words\)$/);
   assert.match(lines[2], /the project root \/p, the chunk file's path, and the language to translate into \(Russian\)/);
+});
+
+test("shellPath: single quotes when the path has no single quote, double quotes when they are safe, and null otherwise", () => {
+  assert.equal(shellPath("D:\\Work\\my project"), "'D:\\Work\\my project'");
+  assert.equal(shellPath("/home/u/x $(touch y) `z`"), "'/home/u/x $(touch y) `z`'");
+  assert.equal(shellPath("C:\\Users\\O'Brien\\repo"), '"C:\\Users\\O\'Brien\\repo"');
+  // A typographic single quote ends a single-quoted string in PowerShell.
+  assert.equal(shellPath("C:\\it’s"), '"C:\\it’s"');
+  for (const unsafe of ["/it's $(x)", "/it's `x`", '/it\'s "x"', "/it's !x", "\\\\server\\it's", "/a\nb"]) assert.equal(shellPath(unsafe), null, unsafe);
+});
+
+test("markReadLines: the root goes into the command only when it can be quoted; otherwise the command runs in the work tree", () => {
+  assert.deepEqual(markReadLines("/p/es.mjs", "/w/repo", 3, "Mark it:"), ["Mark it: node '/p/es.mjs' checked '/w/repo' 3"]);
+  const [command, where] = markReadLines("/p/es.mjs", "/w/it's $(x)", 3, "Mark it:");
+  assert.equal(command, "Mark it: node '/p/es.mjs' checked 3");
+  assert.match(where, /^Run this command in a folder of the work tree/);
+  assert.doesNotMatch(where, /\$\(x\)/);
 });
 
 test("blobs: the committed text of tracked files, two in one call; nothing for a path with no version at HEAD", () => {

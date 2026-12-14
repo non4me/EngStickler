@@ -69,7 +69,7 @@ const chunksOf = (reason) => [...reason.matchAll(/^- (\S+\.md) \(\d+ words\)$/gm
 
 // Marks the batch that a reason opened as read, with the command that the reason gives.
 function markRead(ctx, reason) {
-  const [, root, n] = reason.match(/checked "([^"]+)" (\d+)/);
+  const [, root, n] = reason.match(/checked '([^']+)' (\d+)/);
   return es(ctx, ["checked", root, n]);
 }
 
@@ -90,7 +90,7 @@ test("session start: the procedure runs the readers in the foreground when a com
   assert.match(text, /engstickler:reader/);
   assert.match(text, /Russian/);
   assert.match(text, /in the foreground/);
-  assert.match(text, /es\.mjs" log/);
+  assert.match(text, /es\.mjs' log/);
   assert.doesNotMatch(text, /background|es\.mjs" open|checked-commit/);
 });
 
@@ -256,6 +256,30 @@ test("commit: in a new repository with no commits, a short README is read at the
   spawnSync("git", ["-C", fresh, "add", "-A"], { env: ctx.env });
   const reason = gateOf(ctx, 'git commit -m "Start the project with a README"', { cwd: fresh });
   assert.match(chunksOf(reason)[0].text, /A new project, with a short README/);
+});
+
+test("commit: a repository whose path cannot be quoted safely gets a command without the path, which works in its work tree", () => {
+  const ctx = setup();
+  const odd = path.join(ctx.base, "it's $(echo x)");
+  fs.mkdirSync(odd);
+  const git = (...args) => spawnSync("git", ["-C", odd, ...args], { env: ctx.env, encoding: "utf8" });
+  git("init", "-q");
+  fs.writeFileSync(path.join(odd, "README.md"), "A project in a folder with an unusual name.\n");
+  git("add", "-A");
+  git("commit", "-qm", "Start");
+  hook(ctx, "session-start", { source: "startup", cwd: odd });
+  fs.appendFileSync(path.join(odd, "README.md"), "\nA paragraph that the agent added to the README.\n");
+  git("add", "-A");
+  const reason = gateOf(ctx, 'git commit -m "Add a paragraph"', { cwd: odd });
+  // The readers get the root as text in their task; no command that the agent runs contains it.
+  const command = reason.match(/^Then mark the batch as read with: (.*)$/m)[1];
+  assert.doesNotMatch(command, /echo x/);
+  const n = command.match(/checked (\d+)$/)[1];
+  assert.match(reason, /Run this command in a folder of the work tree/);
+  const r = spawnSync(process.execPath, [ES, "checked", n], { cwd: odd, env: ctx.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /the batch is marked as read/);
+  assert.equal(gateOf(ctx, 'git commit -m "Add a paragraph"', { cwd: odd }), null);
 });
 
 test("commit: the documents of a repository in ~/.claude are read by one reader", () => {

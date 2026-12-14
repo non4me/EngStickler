@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, stateDir, claudeDir } from "../lib/config.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
 import { workTreeRoot } from "../lib/git.mjs";
-import { ensureBaseline } from "../lib/journal.mjs";
+import { ensureBaseline, shellPath } from "../lib/journal.mjs";
 import { gate } from "../lib/gate.mjs";
 import { useLanguage } from "../lib/extract.mjs";
 import { warnings } from "../lib/log.mjs";
@@ -38,7 +38,7 @@ function procedure() {
     "3. Never change the meaning the user intended without the user's agreement: propose such a change instead. " +
       "You may reject a finding you judge to be a false alarm, but give your reason.",
     `4. Log every error you confirmed: pipe a JSON array of objects with the keys "phrase", "correction", ` +
-      `"kind" (calque, collocation, ambiguity or grammar), "file" and "check" ("commit") to: node "${es}" log`,
+      `"kind" (calque, collocation, ambiguity or grammar), "file" and "check" ("commit") to: node ${shellPath(es) ?? "es.mjs"} log`,
     "5. Stage your fixes, mark the batch as read with the command that the message gives, and run the commit again.",
     "Run the readers only on the chunk files that EngStickler names.",
     "In your answer to the user, say in one short line what was fixed. Do not show the findings.",

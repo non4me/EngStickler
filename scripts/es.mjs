@@ -9,7 +9,7 @@ import { languageInfo } from "../lib/languages.mjs";
 import { workTreeRoot } from "../lib/git.mjs";
 import { passages } from "../lib/extract.mjs";
 import { significantDocuments } from "../lib/discover.mjs";
-import { loadJournal, closeBatch, unreadDocuments, ensureBaseline, openBatch, readerLines, kindOf, withDepth, isAbandoned } from "../lib/journal.mjs";
+import { loadJournal, closeBatch, unreadDocuments, ensureBaseline, openBatch, readerLines, markReadLines, kindOf, withDepth, isAbandoned } from "../lib/journal.mjs";
 import { appendErrors, warnings } from "../lib/log.mjs";
 import { useLanguage } from "../lib/extract.mjs";
 
@@ -74,7 +74,7 @@ switch (cmd) {
     const lines = [
       `EngStickler: batch ${batch.n} holds the English of the named files.`,
       ...readerLines(batch.groups, { root, language: languageInfo(cfg.language).name }),
-      `When the readers have reported and the findings are fixed, mark the batch as read with: node "${self}" checked "${root}" ${batch.n}`,
+      ...markReadLines(self, root, batch.n, "When the readers have reported and the findings are fixed, mark the batch as read with:"),
     ];
     console.log(lines.join("\n"));
     break;
