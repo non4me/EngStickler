@@ -24,9 +24,10 @@ No test calls a model.
 The two hooks in `hooks/hooks.json`, `session-start` and `pre-bash`, run `scripts/hook.mjs` with the name of their
 event. A hook never calls a model.
 
-- `session-start` records as known the text of the project's repository, and of `~/.claude` if it is a repository,
-  the first time EngStickler sees each of them. It also gives the agent the procedure for running the readers and
-  acting on their reports.
+- `session-start` records as known the text of the project's repository, and the text of `~/.claude` if that folder
+  is a repository. It does so the first time EngStickler sees each of them. It also gives the agent the procedure for
+  running the readers and acting on their reports. When `~/.claude` is a repository of its own, the hook tells the
+  agent to commit each change there. It also names the files there that have uncommitted changes.
 - `pre-bash` runs before every Bash or PowerShell command. It passes the command to `gate` in `lib/gate.mjs`, which
   acts only on a command that contains `git commit`. When the commit must wait, the hook denies the command, and its
   reason names the chunk files and the readers to start on each.

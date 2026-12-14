@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, stateDir, claudeDir } from "../lib/config.mjs";
 import { languageInfo, listLanguages } from "../lib/languages.mjs";
-import { workTreeRoot } from "../lib/git.mjs";
+import { workTreeRoot, isRepoRoot, hasRemote, uncommittedFiles } from "../lib/git.mjs";
 import { ensureBaseline, commandLines } from "../lib/journal.mjs";
 import { gate } from "../lib/gate.mjs";
 import { useLanguage } from "../lib/extract.mjs";
@@ -51,6 +51,21 @@ function procedure() {
   return lines.join("\n");
 }
 
+// A change in ~/.claude reaches the readers only through a commit there, so the agent is told to commit it.
+function claudeRepoNote() {
+  const dir = claudeDir(env);
+  if (!isRepoRoot(dir)) return "";
+  const lines = [
+    `${dir} is a git repository. After you change a file in it that the repository tracks or would track, commit ` +
+      "the change there, so that EngStickler reads its English.",
+  ];
+  if (!hasRemote(dir)) lines.push("The repository has no remote, so there is nothing to push.");
+  const files = uncommittedFiles(dir);
+  const shown = files.slice(0, 10).join(", ") + (files.length > 10 ? `, and ${files.length - 10} more` : "");
+  if (files.length) lines.push(`These files in it have changes that are not committed. Commit them: ${shown}.`);
+  return lines.join(" ");
+}
+
 async function main() {
   const event = process.argv[2];
   const input = await readStdin();
@@ -69,7 +84,8 @@ async function main() {
     // The text that the project and ~/.claude have before the agent writes becomes known the first time.
     const roots = [workTreeRoot(cwd), workTreeRoot(claudeDir(env))].filter(Boolean);
     const notes = [...new Set(roots)].map((root) => ensureBaseline(root, cfg, env)).filter(Boolean);
-    return print({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [procedure(), ...notes].join("\n\n") } });
+    const context = [procedure(), claudeRepoNote(), ...notes].filter(Boolean).join("\n\n");
+    return print({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } });
   }
 
   if (event === "pre-bash") {

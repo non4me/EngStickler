@@ -94,6 +94,28 @@ test("session start: the procedure runs the readers in the foreground when a com
   assert.doesNotMatch(text, /background|es\.mjs" open|checked-commit/);
 });
 
+test("session start: when ~/.claude is a repository of its own, the agent is told to commit there and which files wait", () => {
+  const ctx = setup();
+  const text = () => hook(ctx, "session-start", { source: "startup" }).out.hookSpecificOutput.additionalContext;
+  assert.doesNotMatch(text(), /is a git repository/);
+  const home = path.join(ctx.base, "home", ".claude");
+  const git = (...args) => spawnSync("git", ["-C", home, ...args], { env: ctx.env, encoding: "utf8" });
+  git("init", "-q");
+  fs.writeFileSync(path.join(home, "CLAUDE.md"), "The user's own instructions for every project.\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "Track the instructions");
+  assert.match(text(), /\.claude is a git repository\. After you change a file in it/);
+  assert.match(text(), /has no remote, so there is nothing to push/);
+  assert.doesNotMatch(text(), /not committed/);
+  fs.appendFileSync(path.join(home, "CLAUDE.md"), "A rule added without a commit.\n");
+  fs.mkdirSync(path.join(home, "skills"));
+  fs.writeFileSync(path.join(home, "skills", "new.md"), "A new skill.\n");
+  const waiting = text();
+  assert.match(waiting, /These files in it have changes that are not committed\. Commit them: CLAUDE\.md, skills\/new\.md/);
+  git("remote", "add", "origin", "https://example.com/claude.git");
+  assert.doesNotMatch(text(), /nothing to push/);
+});
+
 test("hooks of an earlier version: an edit, a command's end and the end of a response do nothing", () => {
   const ctx = setup();
   hook(ctx, "session-start", { source: "startup" });

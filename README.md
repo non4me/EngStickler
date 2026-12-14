@@ -76,8 +76,12 @@ another session makes in the same repository waits. A batch that no session mark
 after it was opened is discarded. Its passages are then read the next time the agent commits.
 
 EngStickler's hooks never call a model. The hook that runs before a shell command acts only on a command that
-contains `git commit`. The hook that runs at the start of a session gives the agent the procedure for running the readers, and the warnings
-from the error log.
+contains `git commit`. The hook that runs at the start of a session gives the agent the procedure for running the
+readers, and the warnings from the error log.
+
+A change to a file in `~/.claude` reaches the readers only when the agent commits it. `~/.claude` may be a git
+repository of its own. In that case, the hook that runs at the start of a session tells the agent to commit each
+change there. The hook also lists the files in `~/.claude` that have uncommitted changes.
 
 ### What counts as read
 
