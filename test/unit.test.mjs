@@ -545,3 +545,219 @@ test("instant: a long sentence is reported, except in an article; code and links
   const withCode = "Run `node scripts/es.mjs checked session-id-here` and see https://example.com/very/long/path now.";
   assert.equal(instantFindings(withCode, { calques, sentenceWords: 6, article: false }).filter((f) => f.type === "long").length, 0);
 });
+
+// The check when the agent commits: the significant documents and the journal of a repository
+
+import { significantDocuments, mentionsIn, importsIn } from "../lib/discover.mjs";
+import { docsConfig } from "../lib/config.mjs";
+import { loadJournal, ensureBaseline, absorbOtherAuthors, unreadDocuments, recordSettled, setCheckpoint, withDepth, openBatch, closeBatch, isAbandoned } from "../lib/journal.mjs";
+
+// A repository whose commits carry the user's email address, with git's global and system settings isolated from the test.
+function repo() {
+  const root = tmp();
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: path.join(root, "..", `${path.basename(root)}.gitconfig`), GIT_CONFIG_NOSYSTEM: "1" };
+  fs.writeFileSync(gitEnv.GIT_CONFIG_GLOBAL, "[init]\n\tdefaultBranch = main\n");
+  process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  const git = (...args) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", env: gitEnv });
+  git("init", "-q");
+  git("config", "user.name", "Me");
+  git("config", "user.email", "me@example.com");
+  const commit = (msg, email) => (email ? git("-c", `user.email=${email}`, "commit", "-q", "-m", msg) : git("commit", "-q", "-m", msg));
+  return { root, git, commit };
+}
+const stateEnv = () => {
+  const home = tmp();
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  return { ENGSTICKLER_HOME: tmp(), ENGSTICKLER_USER_HOME: home };
+};
+const cfgWith = (over = {}) => ({ ...DEFAULTS, ...over, docs: { ...DEFAULTS.docs, ...(over.docs ?? {}) }, limits: { ...DEFAULTS.limits, ...(over.limits ?? {}) } });
+const sources = (map, rel) => [...(map.get(rel) ?? [])].sort();
+
+test("mentionsIn and importsIn: paths with a folder between backticks, parentheses or brackets; imports after an @", () => {
+  assert.deepEqual(mentionsIn("Read `.claude/vt/rules.md`, [the guide](docs/guide.md) and (./notes/a.mdx). Not `CLAUDE.md` or `a/b.json`."), [
+    ".claude/vt/rules.md",
+    "docs/guide.md",
+    "notes/a.mdx",
+  ]);
+  assert.deepEqual(importsIn("See @docs/principles.md\n@../shared/rules.md and mail@example.com"), ["docs/principles.md", "../shared/rules.md"]);
+});
+
+test("significantDocuments: tracked documents, instruction files that git ignores, and documents that instructions import or mention", () => {
+  const { root, git } = repo();
+  const env = stateEnv();
+  const home = path.join(env.ENGSTICKLER_USER_HOME, ".claude");
+  put(root, ".gitignore", "CLAUDE.local.md\n.claude/\nprivate/\n.ai_docs/\nnotes/\nfixtures/\n");
+  put(root, "README.md", "The project.");
+  put(root, "specs/a.json", "{}");
+  put(root, "src/app.js", "// code");
+  put(root, "CLAUDE.md", "Rules of the project. @private/imported.md\nRead [the notes](notes/kept.md).");
+  put(root, "CLAUDE.local.md", "The user's own rules for this project.");
+  put(root, ".claude/skills/site/SKILL.md", "A project skill that git ignores. It writes `.ai_docs/tasks.md`.");
+  put(root, ".claude/agents/reviewer.md", "A project subagent.");
+  put(root, ".claude/settings.local.json", "{}");
+  put(root, "private/imported.md", "Imported by CLAUDE.md.");
+  put(root, "notes/kept.md", "Mentioned by CLAUDE.md.");
+  put(root, "notes/rules.md", "Mentioned by the user's skill.");
+  put(root, "notes/plugin.md", "Mentioned by a plugin's command.");
+  put(root, "notes/unmentioned.md", "Nobody mentions this file.");
+  put(root, ".ai_docs/tasks.md", "Agent notes.");
+  put(root, "fixtures/env/CLAUDE.md", "A test fixture, not an instruction file of this project.");
+  put(home, "skills/mine/SKILL.md", "Keep `notes/rules.md` up to date. Also see `.claude/settings.local.json`, `../outside.md` and `.git/x.md`.");
+  put(home, "plugins/cache/p/1.0/commands/go.md", "Write the plan to `notes/plugin.md`.");
+  put(root, ".git/x.md", "Inside git's own folder.");
+  put(path.dirname(root), "outside.md", "Outside the project.");
+  git("add", "-A");
+  const map = significantDocuments(root, DEFAULTS, env);
+  assert.deepEqual([...map.keys()].sort(), [
+    ".claude/agents/reviewer.md",
+    ".claude/skills/site/SKILL.md",
+    "CLAUDE.local.md",
+    "CLAUDE.md",
+    "README.md",
+    "notes/kept.md",
+    "notes/plugin.md",
+    "notes/rules.md",
+    "private/imported.md",
+    "specs/a.json",
+  ]);
+  assert.deepEqual(sources(map, "CLAUDE.md"), ["git", "instruction"]);
+  assert.deepEqual(sources(map, "CLAUDE.local.md"), ["instruction"]);
+  assert.deepEqual(sources(map, "private/imported.md"), ["import:CLAUDE.md"]);
+  assert.deepEqual(sources(map, "notes/rules.md"), ["mention:~/.claude/skills/mine/SKILL.md"]);
+  assert.deepEqual(sources(map, "notes/plugin.md"), ["mention:~/.claude/plugins/cache/p/1.0/commands/go.md"]);
+  // A repository's own setting adds to the general exclusions.
+  const own = { ...DEFAULTS, projects: { [root]: { docs: { exclude: ["notes/**"] } } } };
+  assert.deepEqual(docsConfig(own, root).exclude.slice(-1), ["notes/**"]);
+  assert.ok(![...significantDocuments(root, own, env).keys()].some((rel) => rel.startsWith("notes/")));
+});
+
+test("significantDocuments: a changed instruction file is read again for its mentions, an unchanged one comes from the cache", () => {
+  const { root } = repo();
+  const env = stateEnv();
+  const skill = path.join(env.ENGSTICKLER_USER_HOME, ".claude", "skills", "mine", "SKILL.md");
+  put(root, ".gitignore", "notes/\n");
+  put(root, "notes/a.md", "First.");
+  put(root, "notes/b.md", "Second.");
+  put(path.dirname(skill), "SKILL.md", "See `notes/a.md`.");
+  assert.ok(significantDocuments(root, DEFAULTS, env).has("notes/a.md"));
+  const cache = JSON.parse(fs.readFileSync(path.join(env.ENGSTICKLER_HOME, "mentions.json"), "utf8"));
+  assert.deepEqual(Object.values(cache).map((c) => c.mentions), [["notes/a.md"]]);
+  fs.writeFileSync(skill, "See `notes/b.md` now.");
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(skill, later, later);
+  const map = significantDocuments(root, DEFAULTS, env);
+  assert.ok(map.has("notes/b.md") && !map.has("notes/a.md"));
+});
+
+test("unreadDocuments: unknown passages go to the readers; the registry skips an unchanged file without opening it", () => {
+  const { root, git } = repo();
+  const env = stateEnv();
+  put(root, "docs/guide.md", "The guide explains one thing.\n\nIt explains a second thing too.\n");
+  git("add", "-A");
+  const first = unreadDocuments(root, DEFAULTS, env);
+  assert.deepEqual(first.pending.map((f) => [f.rel, f.passages.length]), [["docs/guide.md", 2]]);
+  addKnown(first.pending[0].passages.map((p) => passageKey(p.text)), env);
+  const second = unreadDocuments(root, DEFAULTS, env);
+  assert.deepEqual(second.pending, []);
+  assert.deepEqual(Object.keys(second.settled), ["docs/guide.md"]);
+  recordSettled(root, second.settled, env);
+  assert.equal(loadJournal(root, env).files["docs/guide.md"].hash.length, 40);
+  // With the same size and modification time, the file is not opened, so even a new paragraph of the same length is not detected.
+  const abs = path.join(root, "docs", "guide.md");
+  const st = fs.statSync(abs);
+  fs.writeFileSync(abs, "The guide explains one THING.\n\nIt explains a second thing too.\n");
+  fs.utimesSync(abs, st.atime, st.mtime);
+  assert.deepEqual(unreadDocuments(root, DEFAULTS, env).pending, []);
+  // A new modification time with the same content as the registry's entry: the registry takes the new time, and nothing is read.
+  fs.writeFileSync(abs, "The guide explains one thing.\n\nIt explains a second thing too.\n");
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(abs, later, later);
+  const third = unreadDocuments(root, DEFAULTS, env);
+  assert.deepEqual(third.pending, []);
+  assert.equal(third.settled["docs/guide.md"].mtimeMs, Math.round(fs.statSync(abs).mtimeMs));
+});
+
+test("ensureBaseline: committed text on every branch and the text of ignored documents become known; uncommitted text does not", () => {
+  const { root, git, commit } = repo();
+  const env = stateEnv();
+  put(root, ".gitignore", "CLAUDE.local.md\n");
+  put(root, "docs/guide.md", "Committed on the main branch.\n");
+  git("add", "-A");
+  commit("Main");
+  git("checkout", "-q", "-b", "side");
+  put(root, "docs/side.md", "Committed on the side branch only.\n");
+  git("add", "-A");
+  commit("Side");
+  git("checkout", "-q", "main");
+  put(root, "CLAUDE.local.md", "The user's own rules, which git ignores.\n");
+  put(root, "docs/guide.md", "Committed on the main branch.\n\nWritten since the last commit.\n");
+  assert.equal(ensureBaseline(root, DEFAULTS, env), "");
+  const known = knownPassages(env);
+  for (const t of ["Committed on the main branch.", "Committed on the side branch only.", "The user's own rules, which git ignores."]) assert.ok(known.has(passageKey(t)), t);
+  assert.ok(!known.has(passageKey("Written since the last commit.")));
+  assert.equal(loadJournal(root, env).checkpoint.length, 40);
+  assert.deepEqual(unreadDocuments(root, DEFAULTS, env).pending.flatMap((f) => f.passages.map((p) => p.text)), ["Written since the last commit."]);
+  // The baseline is built once.
+  put(root, "CLAUDE.local.md", "A rule added later.\n");
+  ensureBaseline(root, DEFAULTS, env);
+  assert.ok(!knownPassages(env).has(passageKey("A rule added later.")));
+});
+
+test("ensureBaseline: a repository with no commits has its text recorded only above the word limit", () => {
+  const small = repo();
+  const env = stateEnv();
+  put(small.root, "README.md", "A new project with a short README.\n");
+  assert.equal(ensureBaseline(small.root, DEFAULTS, env), "");
+  assert.ok(!knownPassages(env).has(passageKey("A new project with a short README.")));
+  const big = repo();
+  put(big.root, "README.md", "An imported project whose README is long enough.\n");
+  const note = ensureBaseline(big.root, cfgWith({ limits: { baselineWords: 5 } }), env);
+  assert.match(note, /has no commits yet\. The 8 words of its documents were recorded as known without being read\./);
+  assert.ok(knownPassages(env).has(passageKey("An imported project whose README is long enough.")));
+});
+
+test("absorbOtherAuthors: what other authors committed since the checkpoint becomes known; the user's own commits stay unread", () => {
+  const { root, git, commit } = repo();
+  const env = stateEnv();
+  put(root, "docs/guide.md", "The first paragraph.\n");
+  git("add", "-A");
+  commit("Start");
+  ensureBaseline(root, DEFAULTS, env);
+  put(root, "docs/guide.md", "The first paragraph.\n\nA teammate wrote this paragraph.\n");
+  git("add", "-A");
+  commit("Teammate", "Teammate@Example.com");
+  put(root, "docs/guide.md", "The first paragraph.\n\nA teammate wrote this paragraph.\n\nThe user committed this without the agent.\n");
+  git("add", "-A");
+  commit("Me");
+  assert.equal(absorbOtherAuthors(root, DEFAULTS, env), 1);
+  const known = knownPassages(env);
+  assert.ok(known.has(passageKey("A teammate wrote this paragraph.")));
+  assert.ok(!known.has(passageKey("The user committed this without the agent.")));
+  setCheckpoint(root, env);
+  assert.equal(absorbOtherAuthors(root, DEFAULTS, env), 0);
+});
+
+test("openBatch and closeBatch: chunks by group, the passages become known, and a fix of one of them has depth 1", () => {
+  const { root } = repo();
+  const env = stateEnv();
+  const file = path.join(root, "docs", "guide.md");
+  const group = (name, readers, texts) => ({ name, readers, files: withDepth([{ path: file, passages: texts.map((text, i) => ({ where: `line ${i + 1}`, text })) }], []) });
+  const batch = openBatch(root, "s1", [group("documents", 2, ["The guide explains how the check works."]), group("other", 1, ["The commit adds a guide."])], DEFAULTS, env);
+  assert.equal(batch.n, 1);
+  assert.deepEqual(batch.groups.map((g) => [g.name, g.readers, g.chunks.length]), [["documents", 2, 1], ["other", 1, 1]]);
+  assert.match(fs.readFileSync(batch.groups[0].chunks[0].file, "utf8"), /The guide explains how the check works\./);
+  const j = loadJournal(root, env);
+  assert.equal(j.batch.session, "s1");
+  assert.equal(isAbandoned(j.batch, DEFAULTS), false);
+  assert.equal(isAbandoned({ ...j.batch, openedAt: Date.now() - 3 * 3600 * 1000 }, DEFAULTS), true);
+  assert.equal(closeBatch(root, 2, env), 0);
+  assert.equal(closeBatch(root, 1, env), 1);
+  assert.equal(fs.existsSync(path.dirname(batch.groups[0].chunks[0].file)), false);
+  assert.ok(knownPassages(env).has(passageKey("The commit adds a guide.")));
+  const after = loadJournal(root, env);
+  assert.equal(after.batch, null);
+  assert.equal(after.nextBatch, 2);
+  const [fixed] = withDepth([{ path: file, passages: [{ where: "line 1", text: "The guide explains how the check runs." }] }], after.read);
+  assert.equal(fixed.passages[0].depth, 1);
+});
