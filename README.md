@@ -105,7 +105,9 @@ The plugin needs Node.js 22 or later and git.
 
 The configuration file is `~/.claude/engstickler/config.json`. It must name the user's language by its
 code, for example `{"language": "ru"}`. Until it does, EngStickler checks nothing. Every other key is
-optional, and the defaults are in `lib/config.mjs`.
+optional, and the defaults are in `lib/config.mjs`. A list that the configuration file sets replaces the
+default list as a whole. A user who sets `project.exclude`, for example, must repeat in it every default pattern
+that should still apply. The same applies to any pattern that a later release adds to the defaults.
 
 The key `skipDirs` lists folders whose files EngStickler never checks. Each entry is an absolute path, or a
 path that starts with `~/`, which stands for the user's home folder. For example,

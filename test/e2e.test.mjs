@@ -389,6 +389,16 @@ test("stop: a copied file and files git ignores are not sent to the readers", ()
   assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out, null);
 });
 
+test("post-edit and stop: a report that a superpowers subagent writes is not sent to the readers", () => {
+  const ctx = setup();
+  hook(ctx, "session-start", { source: "startup" });
+  const report = path.join(ctx.proj, ".superpowers", "sdd", "plan-1", "task-4-report.md");
+  fs.mkdirSync(path.dirname(report), { recursive: true });
+  assert.equal(edit(ctx, report, "The implementer subagent finished task 4 and wrote this report for the reviewer."), null);
+  assert.equal(hook(ctx, "stop", { stop_hook_active: false }).out, null);
+  assert.match(es(ctx, ["open", "s1"]), /Nothing to read/);
+});
+
 test("post-edit: code is read for its comments only", () => {
   const ctx = setup();
   hook(ctx, "session-start", { source: "startup" });

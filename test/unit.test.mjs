@@ -59,6 +59,16 @@ test("classify: kind, article, and what is out of scope; an instruction file is 
   assert.equal(classify(path.join(home, ".claude", "plugins", "p", "README.md"), DEFAULTS, { env }), null);
 });
 
+test("classify: the reports that the superpowers skill's subagents write are out of scope, at any depth", () => {
+  const proj = tmp();
+  const env = { ENGSTICKLER_USER_HOME: tmp() };
+  const at = (rel) => classify(path.join(proj, rel), DEFAULTS, { root: proj, env });
+  assert.equal(at(".superpowers/sdd/plan-2026-12-13/task-4-report.md"), null);
+  assert.equal(at("packages/app/.superpowers/sdd/plan-1/task-4-review.md"), null);
+  // A folder named superpowers, without the leading dot, stays in scope.
+  assert.equal(at("docs/superpowers/guide.md").kind, "markdown");
+});
+
 test("classify: a file in a folder that skipDirs names is out of scope, wherever its root is", () => {
   const home = tmp();
   const env = { ENGSTICKLER_USER_HOME: home };
