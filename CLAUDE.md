@@ -47,8 +47,9 @@ or to another file is therefore not read again.
    it sees the repository. `absorbOtherAuthors` records as known the passages that authors other than the user
    committed since the checkpoint. The user is the author whose email address is the value of `user.email` in git.
 3. `unreadDocuments` gathers the passages that are not known from the significant documents. These are the
-   documents that `significantDocuments` in `lib/discover.mjs` finds, as `README.md` describes. The gate adds the documentation comments that are not known
-   from the files that the commit includes, and the passages of the commit message.
+   documents that `significantDocuments` in `lib/discover.mjs` finds, as `README.md` describes. The gate adds the
+   documentation comments that the commit adds or changes, and the passages of the commit message. A comment that one
+   of the commit's files already has at HEAD is not read.
 4. `withDepth` gives each passage the number of successive fixes that led to it. A passage counts as a fix of a
    passage that the readers read in the same file when the two are similar enough. Two passages are similar enough
    when their shared distinct words make up at least half of the distinct words in the two passages combined.

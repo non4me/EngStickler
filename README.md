@@ -27,7 +27,7 @@ the history of a repository.
   | Text | Readers | Key that sets their number |
   |---|---|---|
   | the passages of the project's significant documents that no reader has read, whether or not the commit includes the documents | 2, in parallel | `limits.readers` |
-  | the documentation comments in the files that the commit includes: `/** */` blocks and docstrings | 1 | `limits.otherReaders` |
+  | the documentation comments that the commit adds or changes: `/** */` blocks and docstrings | 1 | `limits.otherReaders` |
   | the commit message, when the readers read other text for the same commit | 1 | `limits.otherReaders` |
   | the sentences that the agent fixed after the readers' findings | 1 | `limits.rereadReaders` |
 
@@ -89,8 +89,8 @@ not read again.
 - The first time EngStickler sees a repository, the text at HEAD and at the head of every branch becomes known.
   A switch to another branch therefore sends nothing to the readers.
 - Each time the agent commits, the passages that other authors added in their commits since the last check become known. Other
-  authors are those whose email address differs from the user's `user.email` in git. Text that the user committed
-  without the agent is read the next time the agent commits.
+  authors are those whose email address differs from the user's `user.email` in git. The text of documents that
+  the user committed without the agent is read the next time the agent commits.
 - While a merge is not yet committed, the passages that other authors wrote in the merged commits also become known.
 - In a repository with no commits, the documents are read at its first commit. When they contain more than
   `limits.baselineWords` words, they become known instead.

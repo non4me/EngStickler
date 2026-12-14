@@ -190,6 +190,23 @@ test("commit: documentation comments of the files that the commit includes are r
   assert.doesNotMatch(reason, /Run 2/);
 });
 
+test("commit: a documentation comment that the file already has at HEAD is not read; one that the commit adds is", () => {
+  const ctx = setup();
+  rewrite(path.join(ctx.proj, "old.js"), "/** Returns the sum of the two numbers that the caller gives. */\nconst add = (a, b) => a + b;\n");
+  ctx.git("add", "old.js");
+  ctx.git("commit", "-qm", "Add the module before EngStickler sees the repository");
+  hook(ctx, "session-start", { source: "startup" });
+  fs.appendFileSync(path.join(ctx.proj, "old.js"), "const sub = (a, b) => a - b;\n");
+  ctx.git("add", "old.js");
+  assert.equal(gateOf(ctx, 'git commit -m "Subtract one number from another"'), null);
+  ctx.git("commit", "-qm", "Subtract one number from another");
+  fs.appendFileSync(path.join(ctx.proj, "old.js"), "/** Returns the product of the two numbers that the caller gives. */\nconst mul = (a, b) => a * b;\n");
+  ctx.git("add", "old.js");
+  const text = chunksOf(gateOf(ctx, 'git commit -m "Multiply two numbers"')).map((c) => c.text).join("\n");
+  assert.match(text, /Returns the product/);
+  assert.doesNotMatch(text, /Returns the sum/);
+});
+
 test("commit: text committed on another branch is never read, and a branch switch reads nothing", () => {
   const ctx = setup();
   ctx.git("checkout", "-q", "-b", "side");
