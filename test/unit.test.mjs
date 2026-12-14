@@ -358,21 +358,45 @@ test("readerLines: each group names its number of readers; the line on what to g
   assert.match(lines[2], /the project root \/p, the chunk file's path, and the language to translate into \(Russian\)/);
 });
 
-test("shellPath: single quotes when the path has no single quote, double quotes when they are safe, and null otherwise", () => {
+test("shellPath: one quoting for both shells when one is safe, and for one named shell a quoting of any path", () => {
   assert.equal(shellPath("D:\\Work\\my project"), "'D:\\Work\\my project'");
   assert.equal(shellPath("/home/u/x $(touch y) `z`"), "'/home/u/x $(touch y) `z`'");
   assert.equal(shellPath("C:\\Users\\O'Brien\\repo"), '"C:\\Users\\O\'Brien\\repo"');
   // A typographic single quote ends a single-quoted string in PowerShell.
   assert.equal(shellPath("C:\\it’s"), '"C:\\it’s"');
   for (const unsafe of ["/it's $(x)", "/it's `x`", '/it\'s "x"', "/it's !x", "\\\\server\\it's", "/a\nb"]) assert.equal(shellPath(unsafe), null, unsafe);
+  const odd = "C:\\it's ‘x’ $(touch pwned) `y` \"z\" !w";
+  assert.equal(shellPath(odd, "bash"), "'C:\\it'\\''s ‘x’ $(touch pwned) `y` \"z\" !w'");
+  assert.equal(shellPath(odd, "powershell"), "'C:\\it''s ‘‘x’’ $(touch pwned) `y` \"z\" !w'");
+  assert.equal(shellPath("/a\nb", "bash"), null);
+  // Each shell that is installed reads its quoting back as the original path.
+  const shells = {
+    bash: (q) => spawnSync("bash", ["-c", `printf %s ${q}`], { encoding: "utf8" }),
+    powershell: (q) => spawnSync("pwsh", ["-NoProfile", "-Command", `[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Out.Write(${q})`], { encoding: "utf8" }),
+  };
+  for (const [shell, run] of Object.entries(shells)) {
+    const r = run(shellPath(odd, shell));
+    if (r.error) continue;
+    assert.equal(r.stdout, odd, shell);
+  }
 });
 
-test("markReadLines: the root goes into the command only when it can be quoted; otherwise the command runs in the work tree", () => {
+test("markReadLines: one command for a named shell or a path safe in both, a form for each shell otherwise, never a bare script name", () => {
   assert.deepEqual(markReadLines("/p/es.mjs", "/w/repo", 3, "Mark it:"), ["Mark it: node '/p/es.mjs' checked '/w/repo' 3"]);
-  const [command, where] = markReadLines("/p/es.mjs", "/w/it's $(x)", 3, "Mark it:");
+  assert.deepEqual(markReadLines("/p/es.mjs", "/w/it's $(x)", 3, "Mark it:", "bash"), ["Mark it: node '/p/es.mjs' checked '/w/it'\\''s $(x)' 3"]);
+  assert.deepEqual(markReadLines("/p/es.mjs", "/w/it's $(x)", 3, "Mark it:"), [
+    "Mark it:",
+    "- in bash: node '/p/es.mjs' checked '/w/it'\\''s $(x)' 3",
+    "- in PowerShell: node '/p/es.mjs' checked '/w/it''s $(x)' 3",
+  ]);
+  // A root with a control character is left out, and the agent runs the command in the work tree.
+  const [command, where] = markReadLines("/p/es.mjs", "/w/a\nb", 3, "Mark it:");
   assert.equal(command, "Mark it: node '/p/es.mjs' checked 3");
   assert.match(where, /^Run this command in a folder of the work tree/);
-  assert.doesNotMatch(where, /\$\(x\)/);
+  // A path of es.mjs that no shell can take gives no command at all.
+  const lines = markReadLines("/p/a\nb/es.mjs", "/w/repo", 3, "Mark it:");
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /node/);
 });
 
 test("blobs: the committed text of tracked files, two in one call; nothing for a path with no version at HEAD", () => {

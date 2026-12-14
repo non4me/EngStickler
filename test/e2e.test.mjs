@@ -258,9 +258,9 @@ test("commit: in a new repository with no commits, a short README is read at the
   assert.match(chunksOf(reason)[0].text, /A new project, with a short README/);
 });
 
-test("commit: a repository whose path cannot be quoted safely gets a command without the path, which works in its work tree", () => {
+test("commit: a repository whose path a shell would expand gets a command quoted for the agent's shell", () => {
   const ctx = setup();
-  const odd = path.join(ctx.base, "it's $(echo x)");
+  const odd = path.join(ctx.base, "it's $(touch pwned)");
   fs.mkdirSync(odd);
   const git = (...args) => spawnSync("git", ["-C", odd, ...args], { env: ctx.env, encoding: "utf8" });
   git("init", "-q");
@@ -271,15 +271,18 @@ test("commit: a repository whose path cannot be quoted safely gets a command wit
   fs.appendFileSync(path.join(odd, "README.md"), "\nA paragraph that the agent added to the README.\n");
   git("add", "-A");
   const reason = gateOf(ctx, 'git commit -m "Add a paragraph"', { cwd: odd });
-  // The readers get the root as text in their task; no command that the agent runs contains it.
   const command = reason.match(/^Then mark the batch as read with: (.*)$/m)[1];
-  assert.doesNotMatch(command, /echo x/);
-  const n = command.match(/checked (\d+)$/)[1];
-  assert.match(reason, /Run this command in a folder of the work tree/);
-  const r = spawnSync(process.execPath, [ES, "checked", n], { cwd: odd, env: ctx.env, encoding: "utf8" });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /the batch is marked as read/);
+  assert.ok(command.includes(`'${odd.replace(/'/g, "'\\''")}'`), command);
+  // Bash runs the command as the agent would, and expands nothing in the path.
+  const r = spawnSync("bash", ["-c", command], { cwd: odd, env: ctx.env, encoding: "utf8" });
+  if (r.error) es(ctx, ["checked", odd, command.match(/(\d+)$/)[1]]);
+  else assert.match(r.stdout, /the batch is marked as read/, r.stderr);
+  assert.equal(fs.existsSync(path.join(odd, "pwned")), false);
   assert.equal(gateOf(ctx, 'git commit -m "Add a paragraph"', { cwd: odd }), null);
+  // es.mjs does not know the agent's shell, so its command comes in a form for each shell.
+  const out = spawnSync(process.execPath, [ES, "check", path.join(odd, "README.md")], { cwd: odd, env: ctx.env, encoding: "utf8" }).stdout;
+  assert.match(out, /^- in bash: node '.+' checked '.+it'\\''s \$\(touch pwned\)' \d+$/m);
+  assert.match(out, /^- in PowerShell: node '.+' checked '.+it''s \$\(touch pwned\)' \d+$/m);
 });
 
 test("commit: the documents of a repository in ~/.claude are read by one reader", () => {
